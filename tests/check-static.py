@@ -363,8 +363,15 @@ def check_license():
     lic = os.path.join(UB, "LICENSE")
     check(os.path.exists(lic) and "GNU GENERAL PUBLIC LICENSE" in open(lic).read(2000) and
           "Version 2, June 1991" in open(lic).read(2000), "license: LICENSE is the GPL version 2")
-    tracked = subprocess.run(["git", "-C", UB, "ls-files"], capture_output=True, text=True).stdout.split()
-    scripts = [f for f in tracked if f.endswith((".sh", ".py")) or f in ("Makefile", "tests/linux-ubifs/init")]
+    # every script of the repository, without the generated directories
+    scripts = []
+    for root, dirs, names in os.walk(UB):
+        rel = os.path.relpath(root, UB)
+        if rel == ".":
+            dirs[:] = [d for d in dirs if d not in (".git", "dl", "build", "out")]
+        dirs[:] = sorted(d for d in dirs if d != "__pycache__" and os.path.join(rel, d) != "tests/work")
+        scripts += [os.path.normpath(os.path.join(rel, n)) for n in sorted(names)
+                    if n.endswith((".sh", ".py")) or n in ("Makefile", "init")]
     for f in scripts:
         head = "".join(open(os.path.join(UB, f)).readlines()[:3])
         check("SPDX-License-Identifier: GPL-2.0-or-later" in head, "license: %s has the SPDX tag" % f)
