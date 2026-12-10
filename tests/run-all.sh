@@ -55,7 +55,7 @@ step() {
 	"$@"
 	case $? in
 	0) status=PASS ;;
-	77) status=SKIP; [ $STRICT = 0 ] || rc=1 ;;
+	77) status=SKIP; [ "$STRICT" = 0 ] || rc=1 ;;
 	*) status=FAIL; rc=1 ;;
 	esac
 	summary+=("$(printf '%-4s  %-13s %4d s' "$status" "$name" $((SECONDS - t0)))")
@@ -65,14 +65,14 @@ step() {
 
 start=$SECONDS
 repro=
-if [ $BUILD = 1 ]; then
+if [ "$BUILD" = 1 ]; then
 	# the second build for the reproducibility test runs beside the main one
 	repro=$(mktemp -d "${TMPDIR:-/tmp}/ctnand-repro.XXXXXX")
 	trap 'rm -rf "$repro"' EXIT
 	OUT=$repro/out WORK=$repro/build ./build.sh ctnand > "$repro/build.log" 2>&1 &
 	repro_pid=$!
 	step build ./build.sh --all
-	if wait $repro_pid; then
+	if wait "$repro_pid"; then
 		step reproducible tests/check-reproducible.sh --compare "$repro/out"
 	else
 		step reproducible tail -n 20 "$repro/build.log"
@@ -86,15 +86,15 @@ step static python3 tests/check-static.py
 step warnings python3 tests/check-warnings.py
 step sandbox-images python3 tests/sandbox/mkimages.py
 step sandbox python3 tests/sandbox/run.py
-if [ $QEMU = 1 ]; then
+if [ "$QEMU" = 1 ]; then
 	step linux-ubifs python3 tests/linux-ubifs/linux_ubifs.py
 else
 	summary+=("SKIP  linux-ubifs   (--no-qemu)")
-	[ $STRICT = 0 ] || rc=1
+	[ "$STRICT" = 0 ] || rc=1
 fi
 
 echo
 echo "==== summary ($((SECONDS - start)) s)"
 printf '%s\n' "${summary[@]}"
-if [ $rc = 0 ]; then echo "run-all: ALL PASSED"; else echo "run-all: FAILURES (see above)"; fi
-exit $rc
+if [ "$rc" = 0 ]; then echo "run-all: ALL PASSED"; else echo "run-all: FAILURES (see above)"; fi
+exit "$rc"

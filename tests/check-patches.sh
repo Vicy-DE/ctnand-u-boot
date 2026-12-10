@@ -40,8 +40,8 @@ while IFS= read -r p; do
 	while IFS= read -r line; do
 		case $line in
 		*": ERROR:"*|*": WARNING:"*|*": CHECK:"*)
-			type=$(echo "$line" | sed -E 's/^.*: (ERROR|WARNING|CHECK):([A-Z0-9_]+):.*$/\2/')
-			if echo "$line" | grep -q ': WARNING:' && echo "$p:$type" | grep -Eq "$ACCEPT"; then
+			kind=$(echo "$line" | sed -E 's/^.*: (ERROR|WARNING|CHECK):([A-Z0-9_]+):.*$/\2/')
+			if echo "$line" | grep -q ': WARNING:' && echo "$p:$kind" | grep -Eq "$ACCEPT"; then
 				accepted=$((accepted + 1))
 			else
 				bad+="        ${line#"$UB/patches/"}"$'\n'
@@ -60,7 +60,7 @@ while IFS= read -r p; do
 done < <(find . -name '*.patch' | sed 's|^\./||' | sort)
 
 [ "$n" -gt 0 ] || { echo "FAIL  no patches found"; exit 1; }
-if [ $rc = 0 ]; then
+if [ "$rc" = 0 ]; then
 	echo "PASS  checkpatch: $n patches, 0 errors, 0 checks, $accepted accepted warnings (see tests/check-patches.sh)"
 fi
-exit $rc
+exit "$rc"

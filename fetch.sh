@@ -85,17 +85,22 @@ deb_extract() {
 		dpkg-deb --fsys-tarfile "$deb" | tar -x -C "$dir.part" "$@"
 	else
 		# a .deb is an ar archive; the files are in data.tar.*
-		local member
+		local member unpack
 		member=$(ar t "$deb" | grep '^data\.tar') || die "no data.tar in $deb"
-		ar p "$deb" "$member" | tar -x --auto-compress -C "$dir.part" "$@" 2>/dev/null ||
-			ar p "$deb" "$member" | xz -dc | tar -x -C "$dir.part" "$@"
+		case $member in
+		*.xz) unpack="xz -dc" ;;
+		*.zst) unpack="zstd -dc" ;;
+		*.gz) unpack="gzip -dc" ;;
+		*) die "unknown compression of $member in $deb" ;;
+		esac
+		ar p "$deb" "$member" | $unpack | tar -x -C "$dir.part" "$@"
 	fi
 	rm -rf "$dir"
 	mv "$dir.part" "$dir"
 }
 
 unpack_test_inputs() {
-	local deb=$DL/debian lib
+	local deb=$DL/debian
 	if [ ! -f "$deb/linux-image/boot/vmlinuz-$KVER" ]; then
 		log "unpack   Debian kernel $KVER (zImage and Cubietruck DTB)"
 		deb_extract "$deb/linux-image-${KVER}_6.12.121-1_armhf.deb" "$deb/linux-image" \

@@ -186,28 +186,32 @@ check_fragments() { # config frag...
 			esac
 		done < "$f"
 	done
-	return $bad
+	return "$bad"
 }
 
 kval() { sed -n "s/^$1=//p" "$2" | tr -d '"'; }
 
 # ---- one variant ----------------------------------------------------------
 build_variant() { # variant jobs
-	local v=$1 jobs=$2 spec defconfig stacks frags src out id p f s with_p6=0
+	local v=$1 jobs=$2 spec defconfig stacks frags src out id p f s list with_p6=0
 	spec=$(variant_spec "$v") || die "unknown variant $v (see --list)"
 	IFS=: read -r defconfig stacks frags <<<"$spec"
 	src=$WORK/$v
 	out=$OUT/$v
 
-	local -a plist=() flist=()
+	local -a plist=() flist=() more=()
 	if [ "$stacks" != NONE ]; then
-		mapfile -t plist < <(stack_patches "$PATCHES")
+		# through a variable, so that an error in a series file stops the build
+		list=$(stack_patches "$PATCHES")
+		mapfile -t plist <<<"$list"
 		for s in $stacks; do
 			case $s in
 			P6)  have_p6 || die "variant $v needs P6, not found: $P6 (run ./fetch.sh)"
 			     plist+=("$P6"); with_p6=1 ;;
 			P6\?) if have_p6; then plist+=("$P6"); with_p6=1; fi ;;
-			*)   while read -r p; do plist+=("$p"); done < <(stack_patches "$PATCHES/$s") ;;
+			*)   list=$(stack_patches "$PATCHES/$s")
+			     mapfile -t more <<<"$list"
+			     plist+=("${more[@]}") ;;
 			esac
 		done
 	fi
@@ -228,7 +232,7 @@ build_variant() { # variant jobs
 
 	# P6 adds its own Kconfig switches: enable every bool it introduces
 	local rrfrag=$src/ctnand-p6.config
-	if [ $with_p6 = 1 ]; then
+	if [ "$with_p6" = 1 ]; then
 		patch_new_bools "$P6" | sed 's/^/CONFIG_/; s/$/=y/' > "$rrfrag"
 		[ -s "$rrfrag" ] || log "note: P6 adds no bool Kconfig symbol"
 		flist+=("$rrfrag")
@@ -267,10 +271,10 @@ build_variant() { # variant jobs
 		targets=(u-boot u-boot.dtb)
 	else
 		targets=(u-boot.img u-boot-dtb.bin spl/sunxi-spl.bin spl/sunxi-spl-with-ecc.bin u-boot-initial-env)
-		[ $binman = 0 ] || targets+=(all)
+		[ "$binman" = 0 ] || targets+=(all)
 	fi
 	local -a mkargs=(LOCALVERSION="-ctnand-$id" KBUILD_BUILD_USER=ctnand KBUILD_BUILD_HOST=build)
-	[ $binman = 1 ] || mkargs+=(CONFIG_PYLIBFDT=)
+	[ "$binman" = 1 ] || mkargs+=(CONFIG_PYLIBFDT=)
 	[ "$v" != sandbox ] || mkargs+=(NO_SDL=1)
 	log "$v: make ${targets[*]}  (LOCALVERSION=-ctnand-$id, -j$jobs)"
 	if ! "${mk[@]}" "${mkargs[@]}" -j"$jobs" "${targets[@]}" > "$src/build.log" 2>&1; then
@@ -289,15 +293,15 @@ build_variant() { # variant jobs
 		# mkimage of the same tree builds the FIT images of the tests
 		cp "$src/u-boot" "$src/u-boot.dtb" "$src/tools/mkimage" "$out/" ;;
 	pristine)
-		collect_arm "$src" "$out" $binman
+		collect_arm "$src" "$out" "$binman"
 		# U-Boot's checkpatch for tests/check-patches.sh
 		mkdir -p "$out/checkpatch"
 		cp "$src/scripts/checkpatch.pl" "$src/scripts/spelling.txt" \
 		   "$src/scripts/const_structs.checkpatch" "$src/.checkpatch.conf" "$out/checkpatch/" ;;
 	*)
-		collect_arm "$src" "$out" $binman ;;
+		collect_arm "$src" "$out" "$binman" ;;
 	esac
-	manifest "$v" "$src" "$out" "$id" $with_p6
+	manifest "$v" "$src" "$out" "$id" "$with_p6"
 	[ "${KEEP_BUILD:-0}" = 1 ] || rm -rf "$src"
 	log "$v: done, $out"
 }
@@ -395,6 +399,8 @@ for arg; do
 done
 [ ${#variants[@]} -gt 0 ] || read -r -a variants <<<"$VARIANTS_BOARD"
 
+case $JOBS$PARALLEL in *[!0-9]*|'') die "JOBS and PARALLEL must be numbers" ;; esac
+[ "$JOBS" -ge 1 ] || die "JOBS must be at least 1"
 check_tools
 check_inputs
 todo=()
