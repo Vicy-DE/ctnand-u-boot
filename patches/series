@@ -1,0 +1,13 @@
+# Base series against pristine U-Boot v2023.01, applied in this order by build.sh.
+# P6 (read-retry, ../../readretry/uboot/) follows when present; then optional/ and test/
+# patches per variant (build.sh --list). The ct3/ct4 nand_block_checkbad() change is
+# intentionally absent: P4 replaces it.
+P1-arm-dts-cubietruck-enable-nand.patch
+P2-spl-nand-per-copy-crc-fallback.patch
+P3-sunxi-ctnand-boot-environment.patch
+P4-rawnand-bbt-read-only.patch
+P8-ubifs-zstd-backport.patch
+P10-pxe-strict-fdt.patch
+P11-ubifs-fix-double-free-on-umount.patch
+P12-pxe-honour-prompt.patch
+P13-sunxi-spl-image-builder-reproducible.patch

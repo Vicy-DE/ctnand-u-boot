@@ -1,0 +1,87 @@
+#!/bin/sh
+# /init (PID 1) of the Linux side of tests/linux-ubifs: Debian's armmp 6.12
+# kernel writes the root UBIFS the way the board will, through simmlc (MLC
+# NAND simulator persisted on /dev/vda) and mlcguard, both from ../../test/qemu.
+#
+#   ct.phase=install   ubiformat + volume "rootfs" + Debian-like /boot from
+#                      /payload/rootfs, sync, clean unmount, power off
+#   ct.phase=upgrade   mount, install kernel C from /payload/upgrade like apt +
+#                      u-boot-menu do (files fsync'ed, extlinux.conf replaced by
+#                      rename), then reset WITHOUT unmounting: the UBIFS is
+#                      unclean and kernel C is only in the journal
+#   ct.cut=N           with upgrade: simmlc cuts power at the N-th counted op
+#   ct.cutkind=K       ops counted: 2 = upper-page programs (default; the cut
+#                      also damages the paired lower page, whose good copy
+#                      only mlcguard's pool holds), 1 = lower-page programs
+#                      (only the page being written is torn)
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sysfs /sys
+/bin/busybox mount -t devtmpfs devtmpfs /dev 2>/dev/null
+/bin/busybox --install -s /bin
+exec </dev/console >/dev/console 2>&1
+LD_LIBRARY_PATH=/usr/lib/arm-linux-gnueabihf
+export LD_LIBRARY_PATH
+
+say() { echo "CTU: $*"; }
+die() { say "FAIL $*"; dmesg | grep -iE 'ubi|mlcguard|simmlc' | tail -n 30; poweroff -f; }
+
+PHASE=install CUT=0 KIND=2 BLOCKS=4032 POOL=128
+for a in $(cat /proc/cmdline); do
+	case "$a" in
+	ct.phase=*) PHASE=${a#*=} ;;
+	ct.cut=*) CUT=${a#*=} ;;
+	ct.cutkind=*) KIND=${a#*=} ;;
+	ct.blocks=*) BLOCKS=${a#*=} ;;
+	esac
+done
+
+MD=/lib/modules/$(uname -r)
+for m in $(cat "$MD/load-order"); do insmod "$MD/$m.ko" || die "insmod $m"; done
+i=0
+while [ ! -b /dev/vda ] && [ $i -lt 200 ]; do i=$((i + 1)); sleep 0.05; done
+insmod "$MD/simmlc.ko" disk=/dev/vda blocks="$BLOCKS" seed=1 || die "insmod simmlc"
+insmod "$MD/mlcguard.ko" lower=simmlc name=rootfs pool_blocks="$POOL" || die "insmod mlcguard"
+i=0
+MTDN=
+while [ -z "$MTDN" ] && [ $i -lt 600 ]; do
+	MTDN=$(awk '$4 == "\"rootfs\"" { sub(/^mtd/, "", $1); sub(/:$/, "", $1); print $1 }' /proc/mtd)
+	[ -n "$MTDN" ] || { sleep 0.1; i=$((i + 1)); }
+done
+[ -n "$MTDN" ] || die "no mlcguard device"
+say "phase=$PHASE cut=$CUT cutkind=$KIND rootfs=mtd$MTDN"
+
+case "$PHASE" in
+install)
+	ubiformat "/dev/mtd$MTDN" -y -q || die ubiformat
+	ubiattach -m "$MTDN" -d 0 || die ubiattach
+	ubimkvol /dev/ubi0 -N rootfs -m || die ubimkvol
+	mount -t ubifs -o compr=zstd ubi0:rootfs /mnt || die mount
+	cp -a /payload/rootfs/. /mnt/ || die copy
+	sync
+	umount /mnt || die umount
+	ubidetach -d 0
+	say "INSTALL DONE"
+	poweroff -f
+	;;
+upgrade)
+	ubiattach -m "$MTDN" -d 0 || die ubiattach
+	mount -t ubifs -o compr=zstd ubi0:rootfs /mnt || die mount
+	if [ "$CUT" -gt 0 ]; then
+		echo "$KIND" > /sys/module/simmlc/parameters/cut_kind
+		echo "$CUT" > /sys/module/simmlc/parameters/cut_after
+	fi
+	U=/payload/upgrade
+	for f in "$U"/boot/*-6.12.122*; do
+		cp "$f" /mnt/boot/ && fsync "/mnt/boot/${f##*/}"
+	done
+	cp "$U/extlinux.conf" /mnt/boot/extlinux/extlinux.conf.new
+	fsync /mnt/boot/extlinux/extlinux.conf.new
+	mv /mnt/boot/extlinux/extlinux.conf.new /mnt/boot/extlinux/extlinux.conf
+	fsync /mnt/boot/extlinux
+	say "UPGRADE WRITTEN, resetting without unmount"
+	echo b > /proc/sysrq-trigger
+	;;
+esac
+die "unknown phase $PHASE"

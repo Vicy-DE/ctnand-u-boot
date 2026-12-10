@@ -1,0 +1,158 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 22:45:01 +0100
+Subject: [PATCH] boot: pxe: optionally skip labels with an unusable DTB
+ (ctnand P10)
+
+sysboot falls back to the next label when a label's kernel or initrd
+cannot be loaded, but not when its device tree is missing:
+
+ - with "fdtdir", a DTB that cannot be loaded is replaced by
+   $fdt_addr or U-Boot's own control DTB (fdtcontroladdr);
+ - an entry of "fdtoverlays" that cannot be loaded or applied is
+   skipped with a message, and a failed fdt_overlay_apply() may leave
+   the base tree inconsistent.
+
+On a board whose root device is only enabled by an overlay (here the
+NAND controller, disabled in the stock Debian DTB) the kernel then
+starts without its root device and never reaches the next label.
+
+Add CONFIG_PXE_STRICT_FDT. With it, both cases make the label fail like
+a missing kernel does, so the next label (and after the last label, the
+caller's next boot source) is tried. Without it the behaviour is
+unchanged; label_boot_fdtoverlay() now returns an error code either
+way.
+---
+ boot/Kconfig     | 14 ++++++++++++++
+ boot/pxe_utils.c | 34 ++++++++++++++++++++++++++--------
+ 2 files changed, 40 insertions(+), 8 deletions(-)
+
+diff --git a/boot/Kconfig b/boot/Kconfig
+index 424ad0e4..d0d26950 100644
+--- a/boot/Kconfig
++++ b/boot/Kconfig
+@@ -350,6 +350,20 @@ config PXE_UTILS
+ 	help
+ 	  Utilities for parsing PXE file formats.
+ 
++config PXE_STRICT_FDT
++	bool "Skip a PXE/extlinux label whose device tree cannot be used"
++	depends on PXE_UTILS
++	help
++	  By default a label is still booted when the DTB that "fdtdir"
++	  points to cannot be loaded (U-Boot then passes its own control
++	  DTB, or none), and an entry of "fdtoverlays" that cannot be
++	  loaded or applied is skipped with a message.
++
++	  With this option both cases make the label fail, so that the
++	  next label is tried. Use it when the kernel cannot work without
++	  the exact DTB and its overlays, for example because an overlay
++	  enables the device that holds the root filesystem.
++
+ config BOOTSTD
+ 	bool "Standard boot support"
+ 	default y
+diff --git a/boot/pxe_utils.c b/boot/pxe_utils.c
+index 099aa2f4..14a471d8 100644
+--- a/boot/pxe_utils.c
++++ b/boot/pxe_utils.c
+@@ -385,28 +385,33 @@ err:
+  * @label: Label to process
+  */
+ #ifdef CONFIG_OF_LIBFDT_OVERLAY
+-static void label_boot_fdtoverlay(struct pxe_context *ctx,
+-				  struct pxe_label *label)
++/*
++ * Return: 0 if all overlays were applied, -ve if one could not be loaded or
++ * applied. Without CONFIG_PXE_STRICT_FDT the remaining overlays are still
++ * tried after a failure.
++ */
++static int label_boot_fdtoverlay(struct pxe_context *ctx,
++				 struct pxe_label *label)
+ {
+ 	char *fdtoverlay = label->fdtoverlays;
+ 	struct fdt_header *working_fdt;
+ 	char *fdtoverlay_addr_env;
+ 	ulong fdtoverlay_addr;
+ 	ulong fdt_addr;
+-	int err;
++	int err, ret = 0;
+ 
+ 	/* Get the main fdt and map it */
+ 	fdt_addr = hextoul(env_get("fdt_addr_r"), NULL);
+ 	working_fdt = map_sysmem(fdt_addr, 0);
+ 	err = fdt_check_header(working_fdt);
+ 	if (err)
+-		return;
++		return -EINVAL;
+ 
+ 	/* Get the specific overlay loading address */
+ 	fdtoverlay_addr_env = env_get("fdtoverlay_addr_r");
+ 	if (!fdtoverlay_addr_env) {
+ 		printf("Invalid fdtoverlay_addr_r for loading overlays\n");
+-		return;
++		return -EINVAL;
+ 	}
+ 
+ 	fdtoverlay_addr = hextoul(fdtoverlay_addr_env, NULL);
+@@ -440,6 +445,7 @@ static void label_boot_fdtoverlay(struct pxe_context *ctx,
+ 					  NULL);
+ 		if (err < 0) {
+ 			printf("Failed loading overlay %s\n", overlayfile);
++			ret = -EIO;
+ 			goto skip_overlay;
+ 		}
+ 
+@@ -451,6 +457,7 @@ static void label_boot_fdtoverlay(struct pxe_context *ctx,
+ 		if (err) {
+ 			printf("Invalid overlay %s, skipping\n",
+ 			       overlayfile);
++			ret = -EINVAL;
+ 			goto skip_overlay;
+ 		}
+ 
+@@ -458,13 +465,18 @@ static void label_boot_fdtoverlay(struct pxe_context *ctx,
+ 		if (err) {
+ 			printf("Failed to apply overlay %s, skipping\n",
+ 			       overlayfile);
++			ret = -EINVAL;
+ 			goto skip_overlay;
+ 		}
+ 
+ skip_overlay:
+ 		if (end)
+ 			free(overlayfile);
++		if (ret && IS_ENABLED(CONFIG_PXE_STRICT_FDT))
++			break;
+ 	} while ((fdtoverlay = strstr(fdtoverlay, " ")));
++
++	return ret;
+ }
+ #endif
+ 
+@@ -690,7 +702,8 @@ static int label_boot(struct pxe_context *ctx, struct pxe_label *label)
+ 			if (err < 0) {
+ 				bootm_argv[3] = NULL;
+ 
+-				if (label->fdt) {
++				if (label->fdt ||
++				    IS_ENABLED(CONFIG_PXE_STRICT_FDT)) {
+ 					printf("Skipping %s for failure retrieving FDT\n",
+ 					       label->name);
+ 					goto cleanup;
+@@ -701,8 +714,13 @@ static int label_boot(struct pxe_context *ctx, struct pxe_label *label)
+ 			label_boot_kaslrseed();
+ 
+ #ifdef CONFIG_OF_LIBFDT_OVERLAY
+-			if (label->fdtoverlays)
+-				label_boot_fdtoverlay(ctx, label);
++			if (label->fdtoverlays &&
++			    label_boot_fdtoverlay(ctx, label) &&
++			    IS_ENABLED(CONFIG_PXE_STRICT_FDT)) {
++				printf("Skipping %s for failure applying FDT overlays\n",
++				       label->name);
++				goto cleanup;
++			}
+ #endif
+ 		} else {
+ 			bootm_argv[3] = NULL;

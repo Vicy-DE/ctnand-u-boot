@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 22:45:58 +0100
+Subject: [PATCH] sunxi: TEST ONLY: let a FEL-started SPL load U-Boot from NAND
+ (ctnand P5)
+
+Add CONFIG_SPL_SUNXI_TEST_FORCE_NAND. With it the SPL always reports
+NAND as its boot device, so "sunxi-fel spl" runs the real SPL NAND
+loader (including the per-copy CRC fallback) against the U-Boot copies
+that are on the flash, without writing a new SPL to the boot blocks.
+
+Bench builds only; never write such an SPL to a boot medium.
+---
+ arch/arm/mach-sunxi/Kconfig | 11 +++++++++++
+ arch/arm/mach-sunxi/board.c |  4 ++++
+ 2 files changed, 15 insertions(+)
+
+diff --git a/arch/arm/mach-sunxi/Kconfig b/arch/arm/mach-sunxi/Kconfig
+index dbe6005d..4b33780f 100644
+--- a/arch/arm/mach-sunxi/Kconfig
++++ b/arch/arm/mach-sunxi/Kconfig
+@@ -599,6 +599,17 @@ config SYS_CLK_FREQ
+ 	default 888000000 if MACH_SUN50I_H6
+ 	default 1008000000 if MACH_SUN50I_H616
+ 
++config SPL_SUNXI_TEST_FORCE_NAND
++	bool "TEST ONLY: SPL loads U-Boot from NAND even when started over FEL"
++	depends on SPL && NAND_SUNXI
++	help
++	  The SPL reports NAND as its boot device whatever the BROM says.
++	  An SPL started with "sunxi-fel spl" then loads U-Boot proper from
++	  NAND instead of returning to FEL, which tests the SPL NAND loader
++	  without writing a new SPL to the boot blocks.
++
++	  Never enable this in an image that is written to a boot medium.
++
+ config SYS_CONFIG_NAME
+ 	default "suniv" if MACH_SUNIV
+ 	default "sun4i" if MACH_SUN4I
+diff --git a/arch/arm/mach-sunxi/board.c b/arch/arm/mach-sunxi/board.c
+index 0c4b6dd1..749ade8b 100644
+--- a/arch/arm/mach-sunxi/board.c
++++ b/arch/arm/mach-sunxi/board.c
+@@ -266,6 +266,10 @@ uint32_t sunxi_get_boot_device(void)
+ {
+ 	int boot_source = sunxi_get_boot_source();
+ 
++	if (IS_ENABLED(CONFIG_SPL_BUILD) &&
++	    IS_ENABLED(CONFIG_SPL_SUNXI_TEST_FORCE_NAND))
++		return BOOT_DEVICE_NAND;
++
+ 	/*
+ 	 * When booting from the SD card or NAND memory, the "eGON.BT0"
+ 	 * signature is expected to be found in memory at the address 0x0004

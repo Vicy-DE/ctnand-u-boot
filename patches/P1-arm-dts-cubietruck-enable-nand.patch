@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 22:41:39 +0100
+Subject: [PATCH] ARM: dts: sun7i: cubietruck: enable NAND for U-Boot (ctnand
+ P1)
+
+Enable the A20 NAND controller in U-Boot's copy of the Cubietruck
+device tree, with the page format that mainline Linux uses for the
+Hynix H27UCG8T2ATR: hardware BCH, 40 bits per 1024-byte step.
+
+nand-on-flash-bbt makes U-Boot use the bad-block table that Linux keeps
+in the last four blocks. It must only be combined with
+CONFIG_NAND_BBT_READONLY, which keeps U-Boot from creating or rewriting
+that table.
+
+The file is U-Boot only; the Linux DT and the shared board DTS are not
+changed.
+---
+ arch/arm/dts/sun7i-a20-cubietruck-u-boot.dtsi | 30 +++++++++++++++++++
+ 1 file changed, 30 insertions(+)
+ create mode 100644 arch/arm/dts/sun7i-a20-cubietruck-u-boot.dtsi
+
+diff --git a/arch/arm/dts/sun7i-a20-cubietruck-u-boot.dtsi b/arch/arm/dts/sun7i-a20-cubietruck-u-boot.dtsi
+new file mode 100644
+index 00000000..c556f0ed
+--- /dev/null
++++ b/arch/arm/dts/sun7i-a20-cubietruck-u-boot.dtsi
+@@ -0,0 +1,30 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Cubietruck NAND boot (ctnand): U-Boot-only additions to the board DT.
++ *
++ * Enables the raw NAND controller with the same page format as Linux:
++ * BCH 40 bit per 1 KiB, mainline OOB layout and scrambler (the chip's
++ * NAND_NEED_SCRAMBLING flag comes from the ID table, not from here).
++ * Pin muxing and clocks are set up by board_nand_init().
++ *
++ * nand-on-flash-bbt: use the bad-block table that Linux keeps in the last
++ * four blocks. CONFIG_NAND_BBT_READONLY must be set with this property,
++ * otherwise U-Boot creates or rewrites that table on its first NAND access.
++ *
++ * Partitions come from CONFIG_MTDPARTS_DEFAULT, not from this file.
++ */
++
++#include "sunxi-u-boot.dtsi"
++
++&nfc {
++	status = "okay";
++
++	nand@0 {
++		reg = <0>;
++		allwinner,rb = <0>;
++		nand-ecc-mode = "hw";
++		nand-ecc-strength = <40>;
++		nand-ecc-step-size = <1024>;
++		nand-on-flash-bbt;
++	};
++};

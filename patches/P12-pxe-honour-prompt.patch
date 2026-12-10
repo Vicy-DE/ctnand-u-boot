@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 23:27:14 +0100
+Subject: [PATCH] boot: pxe: honour the "prompt" keyword (ctnand P12)
+
+parse_pxefile_top() skips the value of "prompt", while any "menu" line
+(Debian's u-boot-menu always writes "menu title U-Boot menu") sets
+cfg->prompt = 1. "prompt 0" therefore has no effect: sysboot always
+shows the menu and reads the console until the timeout.
+
+On a board with a noisy or unattended serial line this is a hazard: one
+stray character stops the timeout and the menu waits for Enter, a
+stray Ctrl-C aborts sysboot without trying any label, and a stray
+digit plus Enter boots a label that was not the default.
+
+Parse the value as upstream U-Boot does (v2025.04); a missing value is
+still ignored. "prompt 0" after the "menu" line now boots the default
+label without reading the console.
+---
+ boot/pxe_utils.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/boot/pxe_utils.c b/boot/pxe_utils.c
+index 14a471d8..4e3c30b3 100644
+--- a/boot/pxe_utils.c
++++ b/boot/pxe_utils.c
+@@ -1378,7 +1378,10 @@ static int parse_pxefile_top(struct pxe_context *ctx, char *p, unsigned long bas
+ 			break;
+ 
+ 		case T_PROMPT:
+-			eol_or_eof(&p);
++			err = parse_integer(&p, &cfg->prompt);
++			/* Do not fail if prompt configuration is undefined */
++			if (err < 0)
++				eol_or_eof(&p);
+ 			break;
+ 
+ 		case T_EOL:

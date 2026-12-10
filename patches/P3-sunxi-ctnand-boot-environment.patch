@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 22:43:12 +0100
+Subject: [PATCH] sunxi: add the ctnand NAND boot environment (ctnand P3)
+
+Default environment for a Cubietruck that boots from its MLC NAND,
+selected with CONFIG_ENV_SOURCE_FILE="ctnand" and
+CONFIG_BOOTCOMMAND="run ctnand_bootcmd". Boot order:
+
+ 1. a FEL script if one was supplied, then Debian's
+    /boot/extlinux/extlinux.conf from UBIFS volume "rootfs" on the UBI
+    partition "rootfs", through the distro ubifs_boot script; sysboot
+    tries the remaining labels when the default label cannot be loaded;
+ 2. the raw FIT slots boot-a and boot-b, read with bad-block skipping
+    and hash-checked by bootm, with bootargs cleared so that the
+    kernel uses /chosen/bootargs from the FIT's DTB;
+ 3. removable media and network through distro_bootcmd.
+
+Each step returns only when it could not boot, so every failure (UBI
+attach, UBIFS mount, missing or unreadable files, bad FIT) leads to
+the next step. The UBIFS target is defined here rather than in
+sunxi-common.h so that other sunxi boards are not affected.
+
+The environment never writes to the NAND; the partitions are marked
+read-only in CONFIG_MTDPARTS_DEFAULT.
+---
+ board/sunxi/ctnand.env | 72 ++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 72 insertions(+)
+ create mode 100644 board/sunxi/ctnand.env
+
+diff --git a/board/sunxi/ctnand.env b/board/sunxi/ctnand.env
+new file mode 100644
+index 00000000..8bbb688f
+--- /dev/null
++++ b/board/sunxi/ctnand.env
+@@ -0,0 +1,72 @@
++/*
++ * ctnand: boot flow of a Cubietruck that boots from its MLC NAND.
++ * Selected with CONFIG_ENV_SOURCE_FILE="ctnand" and
++ * CONFIG_BOOTCOMMAND="run ctnand_bootcmd".
++ *
++ * ctnand_bootcmd runs three steps. A step returns only if it could not
++ * boot a kernel; then the next step runs.
++ *
++ *  1. ctnand_fs      FEL script (bench and recovery only), then UBI
++ *                    attached read-only on MTD partition "rootfs", UBIFS
++ *                    volume "rootfs", /boot/extlinux/extlinux.conf through
++ *                    sysboot. sysboot tries the other labels when the
++ *                    default label cannot be loaded.
++ *  2. ctnand_slots   raw FIT images in MTD partitions boot-a, then boot-b,
++ *                    read with bad-block skipping; bootm checks the hashes.
++ *                    bootargs is cleared, so the kernel gets /chosen/bootargs
++ *                    of the DTB inside the FIT.
++ *  3. ctnand_rescue  SD card, SATA, USB, PXE, DHCP (distro_bootcmd).
++ *
++ * If all steps fail, U-Boot stops at the prompt and CONFIG_BOOT_RETRY_TIME
++ * resets the board.
++ *
++ * Nothing here writes to the NAND. Every partition in
++ * CONFIG_MTDPARTS_DEFAULT is marked "ro", so UBI attaches read-only.
++ *
++ * This file goes through the C preprocessor: avoid apostrophes and the
++ * words that GCC predefines as macros (the name of the OS, "unix").
++ */
++
++ctnand_fit_addr=0x50000000
++
++ctnand_bootcmd=
++	run ctnand_fs;
++	run ctnand_slots;
++	run ctnand_rescue
++
++ctnand_fs=
++	setenv boot_targets fel ubifs0;
++	run distro_bootcmd
++
++/* Same as the distro UBIFS target func(UBIFS, ubifs, 0, rootfs, rootfs) */
++bootcmd_ubifs0=
++	bootubipart=rootfs;
++	bootubivol=rootfs;
++	bootubioff=;
++	run ubifs_boot
++
++ctnand_slots=
++	setenv bootargs;
++	for ctnand_slot in boot-a boot-b; do
++		run ctnand_slot_boot;
++	done;
++	echo ctnand: no bootable FIT slot
++
++/*
++ * Read the FDT header page first to learn the image size; the FIT must
++ * carry its data inside the FDT (mkimage without -E).
++ */
++ctnand_slot_boot=
++	echo ctnand: trying FIT slot ${ctnand_slot};
++	if nand read ${ctnand_fit_addr} ${ctnand_slot} 0x2000 &&
++	   fdt addr ${ctnand_fit_addr} &&
++	   fdt header get ctnand_fit_size totalsize &&
++	   nand read ${ctnand_fit_addr} ${ctnand_slot} ${ctnand_fit_size}; then
++		bootm ${ctnand_fit_addr};
++	fi;
++	echo ctnand: FIT slot ${ctnand_slot} failed
++
++ctnand_rescue=
++	echo ctnand: trying removable media and network;
++	setenv boot_targets mmc0 scsi0 usb0 pxe dhcp;
++	run distro_bootcmd

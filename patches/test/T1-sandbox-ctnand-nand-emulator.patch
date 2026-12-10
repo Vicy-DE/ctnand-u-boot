@@ -1,0 +1,535 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 22:54:26 +0100
+Subject: [PATCH] sandbox: TEST ONLY: NAND emulator for the ctnand tests
+ (ctnand T1)
+
+Not for any board. Adds CONFIG_NAND_CTSIM, a raw NAND emulator for the
+sandbox with the geometry and ID of the Cubietruck's Hynix
+H27UCG8T2ATR, backed by a host file (--ctsim FILE, data stored
+inverted so that a sparse file reads as erased) and an optional fault
+list (FILE.faults: uncorrectable pages, bitflips, factory-bad blocks).
+It sits below the unmodified raw NAND core, so nand_base, nand_bbt,
+the nand command, mtdparts, UBI and UBIFS run as on the board. Every
+program, erase or mark-bad is refused and reported as
+"ctsim: REFUSED ...". The ctsim command prints its counters.
+
+With the emulator enabled, the sandbox bootm reports the CRC32 of the
+kernel and initrd it would start, the NAND controller status in the
+DTB and the bootargs ("ctsim-boot: ..."), then exits like a real boot.
+
+Sandbox fixes the tests need (no effect on ARM builds):
+ - asm/atomic.h for sandbox, needed by fs/ubifs;
+ - "nand read" maps the load address (map_sysmem) instead of using it
+   as a host pointer;
+ - the host filesystem no longer claims the "ubi" interface in
+   fs_set_blk_dev(), which made "test -e ubi ..." and "load ubi ..."
+   look on the host instead of in UBIFS.
+---
+ arch/sandbox/include/asm/atomic.h |  19 ++
+ arch/sandbox/lib/bootm.c          |  44 ++++
+ cmd/nand.c                        |   3 +-
+ drivers/mtd/nand/raw/Kconfig      |  10 +
+ drivers/mtd/nand/raw/Makefile     |   1 +
+ drivers/mtd/nand/raw/ctsim_nand.c | 325 ++++++++++++++++++++++++++++++
+ fs/fs.c                           |   5 +
+ 7 files changed, 406 insertions(+), 1 deletion(-)
+ create mode 100644 arch/sandbox/include/asm/atomic.h
+ create mode 100644 drivers/mtd/nand/raw/ctsim_nand.c
+
+diff --git a/arch/sandbox/include/asm/atomic.h b/arch/sandbox/include/asm/atomic.h
+new file mode 100644
+index 00000000..190e386d
+--- /dev/null
++++ b/arch/sandbox/include/asm/atomic.h
+@@ -0,0 +1,19 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++/*
++ * Sandbox: no SMP and no interrupts, the generic atomics are enough.
++ * Needed by fs/ubifs (ctnand tests).
++ */
++#ifndef __ASM_SANDBOX_ATOMIC_H
++#define __ASM_SANDBOX_ATOMIC_H
++
++#include <asm/system.h>
++
++/* sandbox has no interrupts; use the flags so that GCC does not warn */
++#undef local_irq_save
++#undef local_irq_restore
++#define local_irq_save(x)	((void)(x))
++#define local_irq_restore(x)	((void)(x))
++
++#include <asm-generic/atomic.h>
++
++#endif
+diff --git a/arch/sandbox/lib/bootm.c b/arch/sandbox/lib/bootm.c
+index 28f4a746..be658ad0 100644
+--- a/arch/sandbox/lib/bootm.c
++++ b/arch/sandbox/lib/bootm.c
+@@ -7,7 +7,11 @@
+ #include <common.h>
+ #include <bootstage.h>
+ #include <image.h>
++#include <mapmem.h>
++#include <os.h>
+ #include <asm/io.h>
++#include <linux/libfdt.h>
++#include <u-boot/crc.h>
+ 
+ #define	LINUX_ARM_ZIMAGE_MAGIC	0x016f2818
+ 
+@@ -64,6 +68,44 @@ static int boot_prep_linux(struct bootm_headers *images)
+ 	return 0;
+ }
+ 
++/*
++ * ctnand tests (CONFIG_NAND_CTSIM): print what a real board would start now
++ * and end the run there, as a real boot would. The CRCs identify the exact
++ * kernel and initrd bytes; "nfc" is the status of the NAND controller in the
++ * DTB passed to the kernel (set by the ctnand overlay).
++ */
++static void __noreturn ctsim_boot_report(struct bootm_headers *images)
++{
++	ulong start = images->os.image_start, len = images->os.image_len;
++	ulong rd_len = images->rd_end - images->rd_start;
++	const char *bootargs = "", *nfc = "no-fdt";
++	void *fdt = images->ft_addr;
++
++	if (!len) {
++		/* bootz: no image header, the zImage header has the size */
++		u32 *zh = map_sysmem(images->ep, 0);
++
++		if (le32_to_cpu(zh[9]) == LINUX_ARM_ZIMAGE_MAGIC) {
++			start = images->ep;
++			len = le32_to_cpu(zh[11]) - le32_to_cpu(zh[10]);
++		}
++	}
++	if (fdt && !fdt_check_header(fdt)) {
++		int node = fdt_path_offset(fdt, "/chosen");
++
++		if (node >= 0 && fdt_getprop(fdt, node, "bootargs", NULL))
++			bootargs = fdt_getprop(fdt, node, "bootargs", NULL);
++		node = fdt_path_offset(fdt, "/soc/nand-controller@1c03000");
++		nfc = node < 0 ? "absent" :
++		      fdt_getprop(fdt, node, "status", NULL) ?: "okay";
++	}
++	printf("ctsim-boot: kernel crc32=%08x len=%lu initrd crc32=%08x len=%lu nfc=%s bootargs=\"%s\"\n",
++	       len ? crc32(0, map_sysmem(start, len), len) : 0, len,
++	       rd_len ? crc32(0, map_sysmem(images->rd_start, rd_len), rd_len) : 0,
++	       rd_len, nfc, bootargs);
++	os_exit(0);
++}
++
+ int do_bootm_linux(int flag, int argc, char *argv[], struct bootm_headers *images)
+ {
+ 	if (flag & BOOTM_STATE_OS_PREP)
+@@ -73,6 +115,8 @@ int do_bootm_linux(int flag, int argc, char *argv[], struct bootm_headers *image
+ 		bootstage_mark(BOOTSTAGE_ID_RUN_OS);
+ 		printf("## Transferring control to Linux (at address %08lx)...\n",
+ 		       images->ep);
++		if (IS_ENABLED(CONFIG_NAND_CTSIM) && (flag & BOOTM_STATE_OS_GO))
++			ctsim_boot_report(images);
+ 		printf("sandbox: continuing, as we cannot run Linux\n");
+ 	}
+ 
+diff --git a/cmd/nand.c b/cmd/nand.c
+index 9a723f57..84f3a132 100644
+--- a/cmd/nand.c
++++ b/cmd/nand.c
+@@ -36,6 +36,7 @@
+ #include <malloc.h>
+ #include <asm/byteorder.h>
+ #include <jffs2/jffs2.h>
++#include <mapmem.h>
+ #include <nand.h>
+ 
+ #include "legacy-mtd-utils.h"
+@@ -733,7 +734,7 @@ static int do_nand(struct cmd_tbl *cmdtp, int flag, int argc,
+ 			if (read)
+ 				ret = nand_read_skip_bad(mtd, off, &rwsize,
+ 							 NULL, maxsize,
+-							 (u_char *)addr);
++							 map_sysmem(addr, rwsize));
+ 			else
+ 				ret = nand_write_skip_bad(mtd, off, &rwsize,
+ 							  NULL, maxsize,
+diff --git a/drivers/mtd/nand/raw/Kconfig b/drivers/mtd/nand/raw/Kconfig
+index 86da510e..2a437e8b 100644
+--- a/drivers/mtd/nand/raw/Kconfig
++++ b/drivers/mtd/nand/raw/Kconfig
+@@ -417,6 +417,16 @@ config NAND_SUNXI_SPL_USABLE_PAGE_SIZE
+ 
+ endif
+ 
++config NAND_CTSIM
++	bool "TEST ONLY: sandbox emulator of the Cubietruck NAND (ctnand)"
++	depends on SANDBOX
++	select SYS_NAND_SELF_INIT
++	help
++	  Raw NAND emulator for the ctnand tests: a Hynix H27UCG8T2ATR
++	  geometry backed by a host file (sandbox option --ctsim FILE), with
++	  injectable ECC failures, bitflips and bad blocks. It refuses every
++	  program and erase. See drivers/mtd/nand/raw/ctsim_nand.c.
++
+ config NAND_ARASAN
+ 	bool "Configure Arasan Nand"
+ 	select SYS_NAND_SELF_INIT
+diff --git a/drivers/mtd/nand/raw/Makefile b/drivers/mtd/nand/raw/Makefile
+index a398aa9d..9121670b 100644
+--- a/drivers/mtd/nand/raw/Makefile
++++ b/drivers/mtd/nand/raw/Makefile
+@@ -75,6 +75,7 @@ obj-$(CONFIG_NAND_OMAP_GPMC) += omap_gpmc.o
+ obj-$(CONFIG_NAND_OMAP_ELM) += omap_elm.o
+ obj-$(CONFIG_NAND_PLAT) += nand_plat.o
+ obj-$(CONFIG_NAND_SUNXI) += sunxi_nand.o
++obj-$(CONFIG_NAND_CTSIM) += ctsim_nand.o
+ obj-$(CONFIG_NAND_MXIC) += mxic_nand.o
+ obj-$(CONFIG_NAND_ZYNQ) += zynq_nand.o
+ obj-$(CONFIG_NAND_STM32_FMC2) += stm32_fmc2_nand.o
+diff --git a/drivers/mtd/nand/raw/ctsim_nand.c b/drivers/mtd/nand/raw/ctsim_nand.c
+new file mode 100644
+index 00000000..024e3a2f
+--- /dev/null
++++ b/drivers/mtd/nand/raw/ctsim_nand.c
+@@ -0,0 +1,325 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * ctsim: TEST-ONLY raw NAND emulator for the sandbox (ctnand tests).
++ *
++ * Emulates the Cubietruck's Hynix H27UCG8T2ATR (ID ad de 94 da 74 c4:
++ * 8 GiB, 8 KiB pages, 640 B OOB, 2 MiB blocks) behind the generic raw NAND
++ * core, so that nand_base, nand_bbt (incl. CONFIG_NAND_BBT_READONLY), the
++ * "nand" command, mtdparts, UBI and UBIFS run unmodified on top of it.
++ * The sunxi controller, its ECC engine and the scrambler are not emulated:
++ * pages hold plain data and "ECC" results come from a fault list.
++ *
++ * Backing store (sandbox option --ctsim FILE): the data area of every page,
++ * page n at byte n * 8192, stored INVERTED (byte ^ 0xff), so that a sparse
++ * file reads as an erased chip. OOB reads return 0xff.
++ *
++ * Fault list FILE.faults (optional), one entry per line:
++ *   ecc   <page>      read fails as uncorrectable (-EBADMSG)
++ *   flips <page> <n>  read succeeds with n corrected bitflips
++ *   bad   <block>     factory bad-block marker (only seen without a BBT)
++ *
++ * Programs, erases and bad-block marking are refused (the NAND is read-only
++ * for U-Boot); each attempt prints "ctsim: REFUSED ..." for the tests.
++ */
++
++#include <common.h>
++#include <command.h>
++#include <malloc.h>
++#include <nand.h>
++#include <os.h>
++#include <vsprintf.h>
++#include <asm/getopt.h>
++#include <asm/state.h>
++#include <linux/mtd/rawnand.h>
++
++#define CTSIM_PAGE	8192
++#define CTSIM_OOB	640
++#define CTSIM_PPB	256
++#define CTSIM_MAX_FAULTS 4096
++
++static const u8 ctsim_id[8] = { 0xad, 0xde, 0x94, 0xda, 0x74, 0xc4, 0xad, 0xde };
++
++enum { F_ECC, F_FLIPS, F_BAD };
++
++static struct {
++	const char *file;
++	int fd;
++	struct nand_chip chip;
++	int id_pos;
++	int status_mode;
++	int nfaults;
++	struct { int type; long where; int n; } faults[CTSIM_MAX_FAULTS];
++	unsigned long reads, ecc_failed, refused;
++} ctsim = { .fd = -1 };
++
++static struct nand_ecclayout ctsim_layout = {
++	.eccbytes = 0,
++	.oobfree = { { .offset = 2, .length = 30 } },
++};
++
++static int sandbox_cmdline_cb_ctsim(struct sandbox_state *state,
++				    const char *arg)
++{
++	ctsim.file = arg;
++	return 0;
++}
++SANDBOX_CMDLINE_OPT(ctsim, 1, "ctnand NAND emulator backing file (test only)");
++
++static void ctsim_refuse(const char *what, long where)
++{
++	ctsim.refused++;
++	printf("ctsim: REFUSED %s %ld\n", what, where);
++}
++
++static int ctsim_fault(int type, long where)
++{
++	int i;
++
++	for (i = 0; i < ctsim.nfaults; i++)
++		if (ctsim.faults[i].type == type && ctsim.faults[i].where == where)
++			return i;
++	return -1;
++}
++
++static void ctsim_load_faults(void)
++{
++	char name[1024], *buf, *line, *next;
++	int fd, len;
++
++	snprintf(name, sizeof(name), "%s.faults", ctsim.file);
++	fd = os_open(name, OS_O_RDONLY);
++	if (fd < 0)
++		return;
++	len = os_lseek(fd, 0, OS_SEEK_END);
++	os_lseek(fd, 0, OS_SEEK_SET);
++	buf = calloc(1, len + 1);
++	if (buf && os_read(fd, buf, len) == len) {
++		for (line = buf; line && *line; line = next) {
++			int f = ctsim.nfaults;
++			char *p;
++
++			next = strchr(line, '\n');
++			if (next)
++				*next++ = '\0';
++			if (f >= CTSIM_MAX_FAULTS)
++				break;
++			if (!strncmp(line, "ecc ", 4))
++				ctsim.faults[f].type = F_ECC;
++			else if (!strncmp(line, "flips ", 6))
++				ctsim.faults[f].type = F_FLIPS;
++			else if (!strncmp(line, "bad ", 4))
++				ctsim.faults[f].type = F_BAD;
++			else
++				continue;
++			for (p = strchr(line, ' '); *p == ' '; p++)
++				;
++			ctsim.faults[f].where = simple_strtol(p, &p, 10);
++			while (*p == ' ')
++				p++;
++			ctsim.faults[f].n = simple_strtol(p, NULL, 10);
++			ctsim.nfaults++;
++		}
++	}
++	free(buf);
++	os_close(fd);
++	printf("ctsim: %d faults from %s\n", ctsim.nfaults, name);
++}
++
++static void ctsim_read_data(int page, u8 *buf)
++{
++	ssize_t n = 0;
++	int i;
++
++	if (os_lseek(ctsim.fd, (loff_t)page * CTSIM_PAGE, OS_SEEK_SET) >= 0)
++		n = os_read(ctsim.fd, buf, CTSIM_PAGE);
++	if (n < 0)
++		n = 0;
++	memset(buf + n, 0, CTSIM_PAGE - n);	/* hole: erased */
++	for (i = 0; i < CTSIM_PAGE; i++)
++		buf[i] ^= 0xff;
++}
++
++static int ctsim_read_page(struct mtd_info *mtd, struct nand_chip *chip,
++			   u8 *buf, int oob_required, int page)
++{
++	int f;
++
++	ctsim.reads++;
++	ctsim_read_data(page, buf);
++	if (oob_required)
++		memset(chip->oob_poi, 0xff, mtd->oobsize);
++
++	f = ctsim_fault(F_ECC, page);
++	if (f >= 0) {
++		/* like a real controller: data is garbage, error counted */
++		memset(buf, 0x5a, CTSIM_PAGE);
++		mtd->ecc_stats.failed++;
++		ctsim.ecc_failed++;
++		return 0;
++	}
++	f = ctsim_fault(F_FLIPS, page);
++	if (f >= 0) {
++		mtd->ecc_stats.corrected += ctsim.faults[f].n;
++		return ctsim.faults[f].n;
++	}
++	return 0;
++}
++
++static int ctsim_read_oob(struct mtd_info *mtd, struct nand_chip *chip,
++			  int page)
++{
++	memset(chip->oob_poi, 0xff, mtd->oobsize);
++	return 0;
++}
++
++static int ctsim_write_page(struct mtd_info *mtd, struct nand_chip *chip,
++			    const u8 *buf, int oob_required, int page)
++{
++	ctsim_refuse("program page", page);
++	return -EIO;
++}
++
++static int ctsim_write_oob(struct mtd_info *mtd, struct nand_chip *chip,
++			   int page)
++{
++	ctsim_refuse("program oob page", page);
++	return -EIO;
++}
++
++static int ctsim_erase(struct mtd_info *mtd, int page)
++{
++	ctsim_refuse("erase block", page / CTSIM_PPB);
++	return NAND_STATUS_FAIL | NAND_STATUS_READY | NAND_STATUS_WP;
++}
++
++static int ctsim_block_bad(struct mtd_info *mtd, loff_t ofs)
++{
++	return ctsim_fault(F_BAD, ofs / (CTSIM_PAGE * CTSIM_PPB)) >= 0;
++}
++
++static int ctsim_block_markbad(struct mtd_info *mtd, loff_t ofs)
++{
++	ctsim_refuse("mark bad block", ofs / (CTSIM_PAGE * CTSIM_PPB));
++	return -EIO;
++}
++
++/* Only what nand_scan_ident() and the status checks use */
++static void ctsim_cmdfunc(struct mtd_info *mtd, unsigned int command,
++			  int column, int page_addr)
++{
++	switch (command) {
++	case NAND_CMD_READID:
++		ctsim.id_pos = 0;
++		ctsim.status_mode = 0;
++		break;
++	case NAND_CMD_STATUS:
++		ctsim.status_mode = 1;
++		break;
++	case NAND_CMD_SEQIN:
++	case NAND_CMD_PAGEPROG:
++		ctsim_refuse("program command page", page_addr);
++		break;
++	case NAND_CMD_ERASE1:
++		ctsim_refuse("erase command page", page_addr);
++		break;
++	default:
++		ctsim.status_mode = 0;
++		break;
++	}
++}
++
++static u8 ctsim_read_byte(struct mtd_info *mtd)
++{
++	if (ctsim.status_mode)
++		return NAND_STATUS_READY | NAND_STATUS_TRUE_READY | NAND_STATUS_WP;
++	return ctsim_id[ctsim.id_pos++ % sizeof(ctsim_id)];
++}
++
++static void ctsim_read_buf(struct mtd_info *mtd, u8 *buf, int len)
++{
++	while (len--)
++		*buf++ = ctsim_read_byte(mtd);
++}
++
++static void ctsim_write_buf(struct mtd_info *mtd, const u8 *buf, int len)
++{
++}
++
++static void ctsim_select_chip(struct mtd_info *mtd, int chipnr)
++{
++}
++
++static int ctsim_dev_ready(struct mtd_info *mtd)
++{
++	return 1;
++}
++
++void board_nand_init(void)
++{
++	struct nand_chip *chip = &ctsim.chip;
++	struct mtd_info *mtd = nand_to_mtd(chip);
++	int ret;
++
++	if (!ctsim.file)
++		return;
++	ctsim.fd = os_open(ctsim.file, OS_O_RDONLY);
++	if (ctsim.fd < 0) {
++		printf("ctsim: cannot open %s\n", ctsim.file);
++		return;
++	}
++	ctsim_load_faults();
++
++	chip->cmdfunc = ctsim_cmdfunc;
++	chip->read_byte = ctsim_read_byte;
++	chip->read_buf = ctsim_read_buf;
++	chip->write_buf = ctsim_write_buf;
++	chip->select_chip = ctsim_select_chip;
++	chip->dev_ready = ctsim_dev_ready;
++	chip->erase = ctsim_erase;
++	chip->block_bad = ctsim_block_bad;
++	chip->block_markbad = ctsim_block_markbad;
++	chip->chip_delay = 0;
++
++	ret = nand_scan_ident(mtd, 1, NULL);
++	if (ret) {
++		printf("ctsim: nand_scan_ident failed: %d\n", ret);
++		return;
++	}
++	/* as sunxi_nand with nand-on-flash-bbt and a scrambled chip */
++	chip->bbt_options |= NAND_BBT_USE_FLASH | NAND_BBT_NO_OOB;
++	chip->options |= NAND_NO_SUBPAGE_WRITE;
++
++	chip->ecc.mode = NAND_ECC_HW;
++	chip->ecc.options = NAND_ECC_CUSTOM_PAGE_ACCESS;
++	chip->ecc.size = 1024;
++	chip->ecc.strength = 40;
++	chip->ecc.bytes = 70;
++	chip->ecc.layout = &ctsim_layout;
++	chip->ecc.read_page = ctsim_read_page;
++	chip->ecc.read_page_raw = ctsim_read_page;
++	chip->ecc.read_oob = ctsim_read_oob;
++	chip->ecc.read_oob_raw = ctsim_read_oob;
++	chip->ecc.write_page = ctsim_write_page;
++	chip->ecc.write_page_raw = ctsim_write_page;
++	chip->ecc.write_oob = ctsim_write_oob;
++	chip->ecc.write_oob_raw = ctsim_write_oob;
++
++	ret = nand_scan_tail(mtd);
++	if (ret) {
++		printf("ctsim: nand_scan_tail failed: %d\n", ret);
++		return;
++	}
++	ret = nand_register(0, mtd);
++	if (ret)
++		printf("ctsim: nand_register failed: %d\n", ret);
++}
++
++static int do_ctsim(struct cmd_tbl *cmdtp, int flag, int argc,
++		    char *const argv[])
++{
++	printf("ctsim: page_reads=%lu ecc_failed=%lu refused_writes=%lu faults=%d\n",
++	       ctsim.reads, ctsim.ecc_failed, ctsim.refused, ctsim.nfaults);
++	return 0;
++}
++
++U_BOOT_CMD(ctsim, 1, 0, do_ctsim, "ctnand NAND emulator counters", "");
+diff --git a/fs/fs.c b/fs/fs.c
+index 8324b4a2..d0b5e742 100644
+--- a/fs/fs.c
++++ b/fs/fs.c
+@@ -450,6 +450,11 @@ int fs_set_blk_dev(const char *ifname, const char *dev_part_str, int fstype)
+ 		if (!fs_dev_desc && !info->null_dev_desc_ok)
+ 			continue;
+ 
++		/* the host filesystem must not claim "ubi" (no block device either) */
++		if (IS_ENABLED(CONFIG_SANDBOX) && info->fstype == FS_TYPE_SANDBOX &&
++		    strcmp(ifname, "hostfs"))
++			continue;
++
+ 		if (!info->probe(fs_dev_desc, &fs_partition)) {
+ 			fs_type = info->fstype;
+ 			fs_dev_part = part;

@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 22:42:10 +0100
+Subject: [PATCH] spl: nand: check the data CRC of each U-Boot copy (ctnand P2)
+
+With CONFIG_SYS_NAND_U_BOOT_OFFS_REDUND the SPL falls back to the
+second copy only when loading the first one returns an error. The data
+CRC of a legacy image is checked later, in spl_load_image(), after the
+NAND loader has returned. A copy with an intact header but bad data
+(an interrupted update, an unreadable page that the legacy loader does
+not report) therefore stops the boot although a good second copy
+exists.
+
+Check the data CRC right after loading each copy and try the next copy
+on a mismatch. A verified image clears dcrc_length so that the generic
+check does not run a second time.
+
+An erased copy only falls through to the next one if
+CONFIG_SPL_RAW_IMAGE_SUPPORT is disabled; with it, data without an
+image header is started as a raw U-Boot.
+---
+ common/spl/spl_nand.c | 50 +++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 44 insertions(+), 6 deletions(-)
+
+diff --git a/common/spl/spl_nand.c b/common/spl/spl_nand.c
+index 25a38be6..c670ae39 100644
+--- a/common/spl/spl_nand.c
++++ b/common/spl/spl_nand.c
+@@ -13,6 +13,7 @@
+ #include <nand.h>
+ #include <linux/libfdt_env.h>
+ #include <fdt.h>
++#include <u-boot/crc.h>
+ 
+ uint32_t __weak spl_nand_get_uboot_raw_page(void)
+ {
+@@ -129,6 +130,39 @@ static int spl_nand_load_element(struct spl_image_info *spl_image,
+ 	}
+ }
+ 
++/*
++ * Load one copy of U-Boot and, for a legacy image, check its data CRC at
++ * once. The generic CRC check in spl_load_image() only runs after this
++ * loader has returned, when the redundant copy can no longer be tried, so
++ * a copy with a valid header but bad data (interrupted update, read error)
++ * would otherwise be fatal.
++ */
++static int spl_nand_load_copy(struct spl_image_info *spl_image,
++			      struct spl_boot_device *bootdev, int offset,
++			      struct legacy_img_hdr *header)
++{
++	int err;
++
++#ifdef CONFIG_SPL_LEGACY_IMAGE_CRC_CHECK
++	spl_image->dcrc_length = 0;
++#endif
++	err = spl_nand_load_element(spl_image, bootdev, offset, header);
++	if (err)
++		return err;
++
++#ifdef CONFIG_SPL_LEGACY_IMAGE_CRC_CHECK
++	if (spl_image->dcrc_length) {
++		if (crc32_wd(0, (unsigned char *)spl_image->dcrc_data,
++			     spl_image->dcrc_length, CHUNKSZ_CRC32) !=
++		    spl_image->dcrc)
++			return -EBADMSG;
++		/* Verified: skip the second check in spl_load_image() */
++		spl_image->dcrc_length = 0;
++	}
++#endif
++	return 0;
++}
++
+ static int spl_nand_load_image(struct spl_image_info *spl_image,
+ 			       struct spl_boot_device *bootdev)
+ {
+@@ -196,14 +230,18 @@ static int spl_nand_load_image(struct spl_image_info *spl_image,
+ #endif
+ #endif
+ 	/* Load u-boot */
+-	err = spl_nand_load_element(spl_image, bootdev, spl_nand_get_uboot_raw_page(),
+-				    header);
++	err = spl_nand_load_copy(spl_image, bootdev,
++				 spl_nand_get_uboot_raw_page(), header);
+ #ifdef CONFIG_SYS_NAND_U_BOOT_OFFS_REDUND
+ #if CONFIG_SYS_NAND_U_BOOT_OFFS != CONFIG_SYS_NAND_U_BOOT_OFFS_REDUND
+-	if (err)
+-		err = spl_nand_load_element(spl_image, bootdev,
+-					    CONFIG_SYS_NAND_U_BOOT_OFFS_REDUND,
+-					    header);
++	if (err) {
++		printf("SPL: U-Boot copy at 0x%x bad (%d), trying 0x%x\n",
++		       spl_nand_get_uboot_raw_page(), err,
++		       CONFIG_SYS_NAND_U_BOOT_OFFS_REDUND);
++		err = spl_nand_load_copy(spl_image, bootdev,
++					 CONFIG_SYS_NAND_U_BOOT_OFFS_REDUND,
++					 header);
++	}
+ #endif
+ #endif
+ 	nand_deselect();

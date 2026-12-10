@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 22:44:21 +0100
+Subject: [PATCH] fs: ubifs: backport zstd decompression (ctnand P8)
+
+Debian's kernel and mkfs.ubifs can write UBIFS data nodes compressed
+with zstd (compressor type 3). U-Boot 2023.01 knows only none, lzo and
+zlib and fails on such nodes with "invalid compression type".
+
+Backport the zstd decompressor from fs/ubifs/ubifs.c of U-Boot v2025.04:
+add UBIFS_COMPR_ZSTD and a wrapper around lib/zstd's
+zstd_decompress(struct abuf *, struct abuf *), registered only with
+CONFIG_ZSTD.
+
+Not needed on U-Boot 2025.x and later, which have it.
+---
+ fs/ubifs/ubifs-media.h |  1 +
+ fs/ubifs/ubifs.c       | 37 +++++++++++++++++++++++++++++++++++++
+ 2 files changed, 38 insertions(+)
+
+diff --git a/fs/ubifs/ubifs-media.h b/fs/ubifs/ubifs-media.h
+index 2b5b26a0..616d4259 100644
+--- a/fs/ubifs/ubifs-media.h
++++ b/fs/ubifs/ubifs-media.h
+@@ -326,6 +326,7 @@ enum {
+ 	UBIFS_COMPR_NONE,
+ 	UBIFS_COMPR_LZO,
+ 	UBIFS_COMPR_ZLIB,
++	UBIFS_COMPR_ZSTD,
+ 	UBIFS_COMPR_TYPES_CNT,
+ };
+ 
+diff --git a/fs/ubifs/ubifs.c b/fs/ubifs/ubifs.c
+index d3026e31..c0031c47 100644
+--- a/fs/ubifs/ubifs.c
++++ b/fs/ubifs/ubifs.c
+@@ -27,6 +27,11 @@
+ #include <linux/err.h>
+ #include <linux/lzo.h>
+ 
++#if IS_ENABLED(CONFIG_ZSTD)
++#include <linux/zstd.h>
++#include <abuf.h>
++#endif
++
+ DECLARE_GLOBAL_DATA_PTR;
+ 
+ /* compress.c */
+@@ -50,6 +55,32 @@ static struct ubifs_compressor none_compr = {
+ 	.decompress = NULL,
+ };
+ 
++#if IS_ENABLED(CONFIG_ZSTD)
++static int zstd_decompress_wrapper(const unsigned char *in, size_t in_len,
++				   unsigned char *out, size_t *out_len)
++{
++	struct abuf abuf_in, abuf_out;
++	int ret;
++
++	abuf_init_set(&abuf_in, (void *)in, in_len);
++	abuf_init_set(&abuf_out, (void *)out, *out_len);
++
++	ret = zstd_decompress(&abuf_in, &abuf_out);
++	if (ret < 0)
++		return ret;
++
++	*out_len = ret;
++	return 0;
++}
++
++static struct ubifs_compressor zstd_compr = {
++	.compr_type = UBIFS_COMPR_ZSTD,
++	.name = "zstd",
++	.capi_name = "zstd",
++	.decompress = zstd_decompress_wrapper,
++};
++#endif
++
+ static struct ubifs_compressor lzo_compr = {
+ 	.compr_type = UBIFS_COMPR_LZO,
+ #ifndef __UBOOT__
+@@ -238,6 +269,12 @@ int __init ubifs_compressors_init(void)
+ 	if (err)
+ 		return err;
+ 
++#if IS_ENABLED(CONFIG_ZSTD)
++	err = compr_init(&zstd_compr);
++	if (err)
++		return err;
++#endif
++
+ 	err = compr_init(&none_compr);
+ 	if (err)
+ 		return err;

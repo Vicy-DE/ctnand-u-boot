@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 22:45:25 +0100
+Subject: [PATCH] bootcount: add an AXP209 data-buffer backend (ctnand P9,
+ optional)
+
+Store the boot counter in two data buffer registers of the AXP209 PMIC
+(count and a magic byte), through the sunxi PMIC bus helpers. The PMIC
+keeps its registers across a SoC reset, so a reset loop is counted
+without writing any flash.
+
+ctnand environment: with CONFIG_BOOTCOUNT_LIMIT, altbootcmd tries the
+FIT slots first, then the previous kernel from extlinux-prev.conf, then
+the normal flow. Slots first because they hold the last kernels that
+completed a boot and do not depend on UBI or UBIFS; this also covers a
+U-Boot that crashes or hangs while reading a damaged filesystem.
+
+The booted system must reset the count register once the boot is
+complete (for example i2cset -f -y 0 0x34 0x04 0).
+
+Also fix the header guard typo in pmic_bus.h (_SUNXI_PMIS_BUS_H), which
+GCC reports with -Wheader-guard for every file that includes it.
+---
+ arch/arm/include/asm/arch-sunxi/pmic_bus.h |  2 +-
+ board/sunxi/ctnand.env                     | 19 ++++++++++
+ drivers/bootcount/Kconfig                  | 23 +++++++++++++
+ drivers/bootcount/Makefile                 |  1 +
+ drivers/bootcount/bootcount_axp209.c       | 40 ++++++++++++++++++++++
+ 5 files changed, 84 insertions(+), 1 deletion(-)
+ create mode 100644 drivers/bootcount/bootcount_axp209.c
+
+diff --git a/arch/arm/include/asm/arch-sunxi/pmic_bus.h b/arch/arm/include/asm/arch-sunxi/pmic_bus.h
+index 3ccfe138..5ab9b280 100644
+--- a/arch/arm/include/asm/arch-sunxi/pmic_bus.h
++++ b/arch/arm/include/asm/arch-sunxi/pmic_bus.h
+@@ -6,7 +6,7 @@
+  */
+ 
+ #ifndef _SUNXI_PMIC_BUS_H
+-#define _SUNXI_PMIS_BUS_H
++#define _SUNXI_PMIC_BUS_H
+ 
+ int pmic_bus_init(void);
+ int pmic_bus_read(u8 reg, u8 *data);
+diff --git a/board/sunxi/ctnand.env b/board/sunxi/ctnand.env
+index 8bbb688f..3818ed3e 100644
+--- a/board/sunxi/ctnand.env
++++ b/board/sunxi/ctnand.env
+@@ -70,3 +70,22 @@ ctnand_rescue=
+ 	echo ctnand: trying removable media and network;
+ 	setenv boot_targets mmc0 scsi0 usb0 pxe dhcp;
+ 	run distro_bootcmd
++
++#ifdef CONFIG_BOOTCOUNT_LIMIT
++/*
++ * Run instead of bootcmd after more than CONFIG_BOOTCOUNT_BOOTLIMIT starts
++ * without a completed boot (the booted system resets the counter). The
++ * FIT slots hold the last kernels that completed a boot and do not depend
++ * on UBI or UBIFS, so they come first: this also covers a U-Boot that
++ * crashes or hangs while reading a damaged UBIFS. Then the previous
++ * kernel from extlinux-prev.conf, then the normal flow.
++ */
++altbootcmd=
++	echo ctnand: boot limit reached, trying the FIT slots first;
++	run ctnand_slots;
++	setenv boot_syslinux_conf extlinux/extlinux-prev.conf;
++	run ctnand_fs;
++	setenv boot_syslinux_conf extlinux/extlinux.conf;
++	run ctnand_fs;
++	run ctnand_rescue
++#endif
+diff --git a/drivers/bootcount/Kconfig b/drivers/bootcount/Kconfig
+index 8d6424c9..f24f124b 100644
+--- a/drivers/bootcount/Kconfig
++++ b/drivers/bootcount/Kconfig
+@@ -91,6 +91,29 @@ config BOOTCOUNT_AT91
+ 	bool "Boot counter for Atmel AT91SAM9XE"
+ 	depends on AT91SAM9XE
+ 
++config BOOTCOUNT_AXP209
++	bool "Boot counter in the data buffer of an AXP209 PMIC"
++	depends on AXP209_POWER
++	help
++	  Keep the boot counter in two of the twelve data buffer registers
++	  (0x04-0x0f) of the AXP209 PMIC: one for the count, the next one
++	  for a magic byte. The PMIC stays powered across a SoC reset, so
++	  the counter survives the resets that a failing boot causes, and
++	  no flash is written. A power cycle without a backup battery may
++	  clear it, which only restarts the count.
++
++	  The booted system must reset the count register to 0 once the
++	  boot is complete.
++
++config BOOTCOUNT_AXP209_REG
++	hex "AXP209 data buffer register holding the count"
++	depends on BOOTCOUNT_AXP209
++	range 0x04 0x0e
++	default 0x04
++	help
++	  The count is kept in this register and the magic byte in the
++	  next one.
++
+ config DM_BOOTCOUNT
+         bool "Boot counter in a device-model device"
+ 	help
+diff --git a/drivers/bootcount/Makefile b/drivers/bootcount/Makefile
+index b65959a3..bbb73db1 100644
+--- a/drivers/bootcount/Makefile
++++ b/drivers/bootcount/Makefile
+@@ -3,6 +3,7 @@
+ obj-$(CONFIG_BOOTCOUNT_GENERIC)	+= bootcount.o
+ obj-$(CONFIG_BOOTCOUNT_MEM)	+= bootcount.o
+ obj-$(CONFIG_BOOTCOUNT_AT91)	+= bootcount_at91.o
++obj-$(CONFIG_BOOTCOUNT_AXP209)	+= bootcount_axp209.o
+ obj-$(CONFIG_BOOTCOUNT_AM33XX)	+= bootcount_davinci.o
+ obj-$(CONFIG_BOOTCOUNT_RAM)	+= bootcount_ram.o
+ obj-$(CONFIG_BOOTCOUNT_ENV)	+= bootcount_env.o
+diff --git a/drivers/bootcount/bootcount_axp209.c b/drivers/bootcount/bootcount_axp209.c
+new file mode 100644
+index 00000000..0b41bbfd
+--- /dev/null
++++ b/drivers/bootcount/bootcount_axp209.c
+@@ -0,0 +1,40 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Boot counter in the data buffer registers of an AXP209 PMIC.
++ *
++ * The count is in CONFIG_BOOTCOUNT_AXP209_REG, a magic byte in the
++ * register after it. Without the magic (first start, or the PMIC lost
++ * power) the count reads as 0.
++ */
++
++#include <common.h>
++#include <bootcount.h>
++#include <asm/arch/pmic_bus.h>
++
++#define BC_REG_COUNT	CONFIG_BOOTCOUNT_AXP209_REG
++#define BC_REG_MAGIC	(CONFIG_BOOTCOUNT_AXP209_REG + 1)
++#define BC_MAGIC	0xbc
++
++void bootcount_store(ulong count)
++{
++	u8 val = count > 0xff ? 0xff : count;
++
++	if (pmic_bus_init() ||
++	    pmic_bus_write(BC_REG_COUNT, val) ||
++	    pmic_bus_write(BC_REG_MAGIC, BC_MAGIC))
++		puts("bootcount: cannot write the AXP209 data buffer\n");
++}
++
++ulong bootcount_load(void)
++{
++	u8 magic, count;
++
++	if (pmic_bus_init() ||
++	    pmic_bus_read(BC_REG_MAGIC, &magic) ||
++	    pmic_bus_read(BC_REG_COUNT, &count)) {
++		puts("bootcount: cannot read the AXP209 data buffer\n");
++		return 0;
++	}
++
++	return magic == BC_MAGIC ? count : 0;
++}

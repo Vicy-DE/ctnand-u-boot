@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 23:34:51 +0100
+Subject: [PATCH] tools: sunxi-spl-image-builder: reproducible filler (ctnand
+ P13)
+
+In boot0 mode the builder fills the unused part of every page from
+/dev/urandom, so each build of sunxi-spl-with-ecc.bin differs although
+its data and ECC bytes are the same.
+
+When SOURCE_DATE_EPOCH is set, which reproducible builds do, take the
+filler from a xorshift64 sequence seeded with that value instead. The
+filler is still pseudo-random (no long runs of equal bits in the raw
+MLC pages); without SOURCE_DATE_EPOCH nothing changes.
+---
+ tools/sunxi-spl-image-builder.c | 33 +++++++++++++++++++++++++++++++--
+ 1 file changed, 31 insertions(+), 2 deletions(-)
+
+diff --git a/tools/sunxi-spl-image-builder.c b/tools/sunxi-spl-image-builder.c
+index a367f117..200b6072 100644
+--- a/tools/sunxi-spl-image-builder.c
++++ b/tools/sunxi-spl-image-builder.c
+@@ -110,6 +110,31 @@ static void scramble(const struct image_info *info,
+ 	}
+ }
+ 
++/*
++ * Filler for the unused part of boot0 pages: random by default. With
++ * SOURCE_DATE_EPOCH set (reproducible builds) it is a pseudo-random sequence
++ * seeded from that value, so that the same input gives the same image.
++ */
++static uint64_t filler_state;
++
++static size_t read_filler(uint8_t *buf, size_t len, FILE *rnd)
++{
++	size_t i;
++
++	if (!filler_state)
++		return fread(buf, 1, len, rnd);
++
++	for (i = 0; i < len; i++) {
++		/* xorshift64 */
++		filler_state ^= filler_state << 13;
++		filler_state ^= filler_state >> 7;
++		filler_state ^= filler_state << 17;
++		buf[i] = filler_state >> 56;
++	}
++
++	return len;
++}
++
+ static int write_page(const struct image_info *info, uint8_t *buffer,
+ 		      FILE *src, FILE *rnd, FILE *dst,
+ 		      struct bch_control *bch, int page)
+@@ -158,7 +183,7 @@ static int write_page(const struct image_info *info, uint8_t *buffer,
+ 
+ 			offs = steps * (info->ecc_step_size + eccbytes + 4);
+ 			cnt = info->page_size + info->oob_size - offs;
+-			ret = fread(buffer + offs, 1, cnt, rnd);
++			ret = read_filler(buffer + offs, cnt, rnd);
+ 			if (!ret && !feof(rnd)) {
+ 				fprintf(stderr,
+ 					"Failed to read random data\n");
+@@ -200,7 +225,7 @@ static int write_page(const struct image_info *info, uint8_t *buffer,
+ 			if (info->scramble && info->boot0) {
+ 				size_t ret;
+ 
+-				ret = fread(buffer + cnt, 1, pad, rnd);
++				ret = read_filler(buffer + cnt, pad, rnd);
+ 				if (!ret && !feof(rnd)) {
+ 					fprintf(stderr,
+ 						"Failed to read random data\n");
+@@ -275,6 +300,10 @@ static int create_image(const struct image_info *info)
+ 		return -1;
+ 	}
+ 
++	if (getenv("SOURCE_DATE_EPOCH"))
++		filler_state = strtoull(getenv("SOURCE_DATE_EPOCH"), NULL, 10) *
++			       0x9e3779b97f4a7c15ULL | 1;
++
+ 	while (!feof(src)) {
+ 		int ret;
+ 

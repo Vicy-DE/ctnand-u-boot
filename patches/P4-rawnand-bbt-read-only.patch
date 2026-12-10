@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 22:43:46 +0100
+Subject: [PATCH] mtd: rawnand: add a read-only mode for the on-flash BBT
+ (ctnand P4)
+
+With NAND_BBT_USE_FLASH U-Boot creates a bad-block table when it finds
+none, rewrites a missing or outdated mirror, refreshes a table that
+shows bitflips, and writes the table when a block is marked bad. When
+another system owns the table (here Linux, which keeps it in the last
+four blocks), each of these writes can destroy data or race with the
+owner.
+
+CONFIG_NAND_BBT_READONLY keeps all of that in RAM:
+
+ - no table found: nothing is created and the OOB bad-block markers
+   are not scanned, so the RAM table starts empty (every block good);
+ - one copy missing, older or with bitflips: the copy that was read is
+   used, nothing is written;
+ - write_bbt() refuses with -EROFS, so marking a block bad only updates
+   the RAM table and reports the error.
+
+On a chip that still holds a foreign format without a table (here the
+Allwinner BSP layout, whose scrambled markers read as "bad" to the
+mainline driver) this gives the same result as skipping the bad-block
+check, without changing nand_block_checkbad().
+---
+ drivers/mtd/nand/raw/Kconfig    | 15 +++++++++++++++
+ drivers/mtd/nand/raw/nand_bbt.c | 14 ++++++++++++++
+ 2 files changed, 29 insertions(+)
+
+diff --git a/drivers/mtd/nand/raw/Kconfig b/drivers/mtd/nand/raw/Kconfig
+index 8aaba8b1..86da510e 100644
+--- a/drivers/mtd/nand/raw/Kconfig
++++ b/drivers/mtd/nand/raw/Kconfig
+@@ -41,6 +41,21 @@ config SYS_NAND_USE_FLASH_BBT
+ 	help
+ 	  Enable the BBT (Bad Block Table) usage.
+ 
++config NAND_BBT_READONLY
++	bool "Never write the on-flash bad block table"
++	help
++	  Only read an on-flash bad block table (NAND_BBT_USE_FLASH, set by
++	  the "nand-on-flash-bbt" DT property or by the driver). U-Boot then
++	  does not create a table when none is found, does not rewrite a
++	  missing or outdated mirror table, does not refresh a table with
++	  bitflips, and keeps blocks that are marked bad at run time in the
++	  RAM table only.
++
++	  If no table is found, the RAM table starts empty: every block is
++	  treated as good and the OOB bad-block markers are not scanned.
++
++	  Use this when another system, for example Linux, owns the table.
++
+ config NAND_ATMEL
+ 	bool "Support Atmel NAND controller"
+ 	select SYS_NAND_SELF_INIT
+diff --git a/drivers/mtd/nand/raw/nand_bbt.c b/drivers/mtd/nand/raw/nand_bbt.c
+index 911472e9..f394d84f 100644
+--- a/drivers/mtd/nand/raw/nand_bbt.c
++++ b/drivers/mtd/nand/raw/nand_bbt.c
+@@ -630,6 +630,11 @@ static int write_bbt(struct mtd_info *mtd, uint8_t *buf,
+ 	loff_t to;
+ 	struct mtd_oob_ops ops;
+ 
++	if (IS_ENABLED(CONFIG_NAND_BBT_READONLY)) {
++		printf("nand_bbt: read-only, not writing the bad block table\n");
++		return -EROFS;
++	}
++
+ 	ops.ooblen = mtd->oobsize;
+ 	ops.ooboffs = 0;
+ 	ops.datbuf = NULL;
+@@ -890,6 +895,11 @@ static int check_create(struct mtd_info *mtd, uint8_t *buf, struct nand_bbt_desc
+ 		}
+ 
+ 		if (create) {
++			if (IS_ENABLED(CONFIG_NAND_BBT_READONLY)) {
++				printf("nand_bbt: no bad block table found, read-only: not creating one\n");
++				continue;
++			}
++
+ 			/* Create the bad block table by scanning the device? */
+ 			if (!(td->options & NAND_BBT_CREATE))
+ 				continue;
+@@ -936,6 +946,10 @@ static int check_create(struct mtd_info *mtd, uint8_t *buf, struct nand_bbt_desc
+ 			md->version[i] = td->version[i];
+ 		}
+ 
++		/* Read-only: a missing, old or flipped copy stays as it is */
++		if (IS_ENABLED(CONFIG_NAND_BBT_READONLY))
++			continue;
++
+ 		/* Write the bad block table to the device? */
+ 		if ((writeops & 0x01) && (td->options & NAND_BBT_WRITE)) {
+ 			res = write_bbt(mtd, buf, td, md, chipsel);
