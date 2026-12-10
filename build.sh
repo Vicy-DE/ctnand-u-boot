@@ -28,7 +28,7 @@ Environment:
   WORK               build directory                             [./build]
   CROSS_COMPILE      ARM toolchain prefix                        [arm-linux-gnueabihf-]
   JOBS               parallel compile jobs in total              [number of CPUs]
-  PARALLEL           variants built at the same time             [4]
+  PARALLEL           variants built at the same time             [6]
   SOURCE_DATE_EPOCH  build date                                  [1796860800]
   KEEP_BUILD=1       keep build/<variant>/ (a git tree with one commit per
                      patch) after a successful build
@@ -47,7 +47,7 @@ OUT=${OUT:-$HERE/out}
 WORK=${WORK:-$HERE/build}
 CROSS_COMPILE=${CROSS_COMPILE:-arm-linux-gnueabihf-}
 JOBS=${JOBS:-$(nproc)}
-PARALLEL=${PARALLEL:-4}
+PARALLEL=${PARALLEL:-6}
 # 2026-12-10 00:00 UTC; fixes the version date and the uImage timestamps
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1796860800}
 export LC_ALL=C TZ=UTC
@@ -419,9 +419,10 @@ if [ "$par" = 1 ]; then
 	exit 0
 fi
 
-# Several variants at a time, each with its share of the compile jobs. Each
-# writes to its own log; a failed variant shows the end of its log.
-jobs_each=$(( (JOBS + par - 1) / par + 1 ))
+# Several variants at a time. Much of a build is serial (unpack, configure,
+# link), so the compile jobs are oversubscribed by a factor of two. Each
+# variant writes to its own log; a failed one shows the end of its log.
+jobs_each=$(( (2 * JOBS + par - 1) / par ))
 mkdir -p "$WORK/log"
 failed=()
 running=()

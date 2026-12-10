@@ -124,14 +124,16 @@ SCENARIOS = {
     # --- optional boot counter: altbootcmd tries the slots first (P9) ------------------
     "altbootcmd-slots-first": ("good", {}, "ctnand-bc", "run altbootcmd", "slot-a",
                                ["ctnand: boot limit reached"], ["Retrieving file", ATTACH]),
-    # no slot: previous kernel from extlinux-prev.conf, then extlinux.conf, on one attach
+    # no slot: previous kernel from extlinux-prev.conf, then extlinux.conf, on one
+    # attach and one mount (no unmount before the kernel starts)
     "altbootcmd-prev-conf": ("prevconf-noslots", {}, "ctnand-bc", "run altbootcmd", "l1",
                              ["ctnand: no bootable FIT slot",
                               "Retrieving file: /boot/extlinux/extlinux-prev.conf", (ATTACH, 1)],
                              ["Retrieving file: /boot/extlinux/extlinux.conf"]),
     "altbootcmd-prev-conf-missing": ("noslots", {}, "ctnand-bc", "run altbootcmd", "l0",
                                      ["ctnand: no bootable FIT slot",
-                                      "Retrieving file: /boot/extlinux/extlinux.conf", (ATTACH, 1)],
+                                      "Retrieving file: /boot/extlinux/extlinux.conf", (ATTACH, 1),
+                                      ("Unmounting UBIFS", 0)],
                                      ["extlinux-prev.conf"]),
     "altbootcmd-prev-kernel-unreadable": ("prevconf-noslots", {"ecc": [F("page_kernel_l1")]}, "ctnand-bc",
                                           "run altbootcmd", "l0",
@@ -168,6 +170,10 @@ def run_sandbox(d, image, faults, env, cmds, timeout, console_in=None):
     N.remove(nand)
     os.symlink(image, nand)
     N.write_faults(nand + ".faults", **faults)
+    # backing file of the sandbox's emulated USB stick (sandbox.dtsi); without
+    # it the rescue step spends 80 s probing the stick
+    with open(os.path.join(d, "flash.bin"), "wb") as f:
+        f.truncate(1 << 20)
     script = ("load hostfs - %s %s; env import -d -t %s ${filesize}; " %
               (SCRATCH_ADDR, ENV[env], SCRATCH_ADDR)) + cmds
     try:

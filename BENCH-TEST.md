@@ -1,12 +1,14 @@
 # Bench tests for the ctnand U-Boot
 
-Updated from design 03 §12 for this build (`README.md`). Off-hardware
-results are referenced where they exist; the steps below cover only what
-needs the board.
+The hardware test plan for this build, derived from §12 of the
+[bootloader design](https://github.com/Vicy-DE/cubietruck-nand/blob/main/designs/03-uboot-design.md).
+None of it has been run yet. Off-hardware results (`README.md`, "Tests") are
+referenced where they exist; the steps below cover only what needs the
+board. Patch IDs (P1 ...) are those of `patches/series`.
 
 Stage 1 is **non-destructive**: it runs from RAM over FEL on any board as
-it is today (BSP format or the ct3/ct4 chain) and never erases or programs
-the NAND. Stage 2 writes the NAND and is separated below.
+it is today (Allwinner BSP format, or an older NAND boot chain) and never
+erases or programs the NAND. Stage 2 writes the NAND and is separated below.
 
 ## Rules for every test
 
@@ -14,8 +16,8 @@ the NAND. Stage 2 writes the NAND and is separated below.
   and mark every partition `ro`. Check that the banner's version equals the
   `version` line of that directory's `MANIFEST`. A U-Boot with
   `nand-on-flash-bbt` and without P4 writes a bad-block table into the last
-  four blocks at its first NAND access (design 03 §5.3).
-- Capture the serial log of every run (ESP32 rig).
+  four blocks at its first NAND access (design §5.3).
+- Capture the serial log of every run.
 - Stopping autoboot: send the string `ctnand` (not any key) during
   "Autoboot in 1 s". Send it repeatedly from reset on; the UART FIFO keeps
   it. Ctrl-C does not interrupt a running bootcmd.
@@ -24,12 +26,12 @@ the NAND. Stage 2 writes the NAND and is separated below.
   The partitions are `ro`, but the `nand` command works on the whole chip.
 - Remove the SD card and USB sticks unless a step needs them. The rescue
   step boots from them.
-- Variables used below: `$OUT=ctnand/u-boot/out`. Use `ctnand-rr` instead
-  of `ctnand` if read-retry is under test.
+- `$OUT` below is this repository's `out/` directory. Use `ctnand-rr`
+  instead of `ctnand` if read-retry is under test.
 
 ## Stage 1: FEL, RAM only, no NAND writes
 
-Common start: board in FEL (FEL button, or `board-to-fel.sh`), then
+Common start: board in FEL (FEL button), then
 `sunxi-fel -v uboot $OUT/ctnand/u-boot-sunxi-with-spl.bin`, then stop
 autoboot with `ctnand`.
 
@@ -49,25 +51,24 @@ successful read means the content changed.
 
 | ID | Test | Steps | Pass |
 |---|---|---|---|
-| T1 | NAND access, read-only BBT, no checkbad hack (P1, P4) | `version`; `nand info`; `mtdparts`; `nand bad`; then read the existing ct4 chain by hand with the offsets and sizes of HANDOFF §A.14 (`nand read` of DTB, kernel, initrd; `bootz`) | `nand info`: page 8192, OOB 640, erase 2 MiB, ECC 40 bits / 1024 B. `mtdparts`: the 7 partitions of README "Flash layout", every one with the read-only mask. On a board without a mainline BBT: "nand_bbt: no bad block table found, read-only: not creating one", `nand bad` lists only 0x1ff800000–0x1ffe00000 (reserved table area). No "Skipping bad block" while reading the ct4 chain. Kernel boots. Session CRCs unchanged. |
+| T1 | NAND access, read-only BBT, no checkbad hack (P1, P4) | `version`; `nand info`; `mtdparts`; `nand bad`; then, on a board that already boots from NAND, read its existing chain by hand with that chain's offsets and sizes (`nand read` of DTB, kernel, initrd; `bootz`) | `nand info`: page 8192, OOB 640, erase 2 MiB, ECC 40 bits / 1024 B. `mtdparts`: the 7 partitions of README "Flash layout", every one with the read-only mask. On a board without a mainline BBT: "nand_bbt: no bad block table found, read-only: not creating one", `nand bad` lists only 0x1ff800000–0x1ffe00000 (reserved table area). No "Skipping bad block" while reading the existing chain. Kernel boots. Session CRCs unchanged. |
 | T1a | Read-only UBI attach (P1, partitions `ro`) | `ubi part rootfs` | "MTD device N is write-protected, attach in read-only mode". On a BSP-format board the attach then fails (no UBI; about 3 900 lines "ubi_io_sync_erase: read-only mode"). Session CRCs unchanged. |
 | T1b | Whole boot flow without a ctnand layout (dry run) | reset into FEL, start U-Boot again, do **not** stop autoboot; wait 3 minutes | log shows: "trying FIT slot boot-a" / "boot-b" fail (FDT_ERR_BADMAGIC), "trying removable media and network", the prompt, and after 120 s a reset (the board then boots its old chain or enters FEL). Session CRCs unchanged. |
-| T2 | boot0 page format of the image builder vs what the BROM reads today | `KEEP_BUILD=1 ./build.sh ctnand`; build the reference with `build/ctnand/tools/sunxi-spl-image-builder -c 64/1024 -p 8192 -o 640 -u 1024 -e 0x200000 -s -b <SPL that is on flash> ref.bin` (if the ct4 SPL was written with 40/1024, use that; T2 settles which); `sunxi-fel write 0x51000000 ref.bin`; in U-Boot `nand read.raw 0x50000000 0 24`; per page `cmp.b` the first 1140 bytes (1024 data + 4 + 112 ECC) of `0x50000000 + n*0x2280` and `0x51000000 + n*0x2280` | only isolated bit flips differ. The rest of each page is random filler and is not compared. |
-| T3 | SPL NAND path of this build, incl. P2 (needs P5) | `sunxi-fel spl $OUT/ctnand-t3/sunxi-spl.bin` (sunxi-fel times out, as the SPL does not return to FEL) | "Trying to boot from NAND", no "SPL: U-Boot copy at 0x800000 bad", the U-Boot in block 4 starts (its own banner, e.g. ct4). Note: on ct4-layout boards block 6 holds the kernel, not a U-Boot copy B; if block 4 were bad, the SPL would try that block. |
-| T4 | Where the 2024/2025 FEL crash happens | unchanged from design 03 (separate 2025.x builds, not made by `build.sh`) | stage identified |
+| T2 | boot0 page format of the image builder vs what the BROM reads today | `KEEP_BUILD=1 ./build.sh ctnand`; build the reference with `build/ctnand/tools/sunxi-spl-image-builder -c 64/1024 -p 8192 -o 640 -u 1024 -e 0x200000 -s -b <SPL that is on flash> ref.bin` (if the SPL on the flash was written with 40/1024, use that; T2 settles which); `sunxi-fel write 0x51000000 ref.bin`; in U-Boot `nand read.raw 0x50000000 0 24`; per page `cmp.b` the first 1140 bytes (1024 data + 4 + 112 ECC) of `0x50000000 + n*0x2280` and `0x51000000 + n*0x2280` | only isolated bit flips differ. The rest of each page is random filler and is not compared. |
+| T3 | SPL NAND path of this build, incl. P2 (needs P5) | `sunxi-fel spl $OUT/ctnand-t3/sunxi-spl.bin` (sunxi-fel times out, as the SPL does not return to FEL) | "Trying to boot from NAND", no "SPL: U-Boot copy at 0x800000 bad", the U-Boot in block 4 starts (its own banner). Note: on a board with another layout block 6 may hold something else than a U-Boot copy B; if block 4 were bad, the SPL would try that block. |
+| T4 | Where the 2024/2025 FEL crash happens | as in the design, §3.1 (separate 2025.x builds, not made by `build.sh`) | stage identified |
 | T5 | Read timing | `nand read 0x50000000 0x17800000 0x1000000` and `0x2800000` (16 and 40 MiB), timed from the timestamped serial log; then a loop of 64-byte reads over pages 0 and 1 of blocks 188–4091 (`setenv i 0xbc; while itest ${i} -le 0xffb; do setexpr o ${i} * 0x200000; nand read 0x50000000 ${o} 0x40; setexpr o ${o} + 0x2000; nand read 0x50000000 ${o} 0x40; setexpr i ${i} + 1; done`). The serial output dominates; time 256 iterations and extrapolate, or redirect stdout if `nulldev` exists | numbers recorded. For scale, the emulator counts 3 952 page reads to attach the 3904-PEB partition with 40 PEBs in use (up to ~7 800 when every PEB is mapped), ~1 000 to mount, ~4 000 for a 20 MiB initrd. |
-| T6 | FIT slot path from RAM | `tests/bench/make-fit.sh <Debian vmlinuz> <Debian initrd> <Debian sun7i-a20-cubietruck.dtb> ../dt/ctnand.dtbo "root=... panic=10 ctnand.src=slot-a" slot.itb build/ctnand/tools/mkimage`; `sunxi-fel write 0x50000000 slot.itb`; in U-Boot `setenv bootargs; bootm 0x50000000`; then a copy of `slot.itb` with one byte flipped in the initrd data | good FIT: hashes "sha256+ OK", kernel starts with the FIT's bootargs. Bad FIT: hash error, bootm returns to the prompt. Off-hardware: sandbox `slot-a-hash-mismatch`. |
+| T6 | FIT slot path from RAM | `tests/bench/make-fit.sh <Debian vmlinuz> <Debian initrd> <Debian sun7i-a20-cubietruck.dtb> dl/ctnand-dt/ctnand.dtbo "root=... panic=10 ctnand.src=slot-a" slot.itb out/sandbox/mkimage`; `sunxi-fel write 0x50000000 slot.itb`; in U-Boot `setenv bootargs; bootm 0x50000000`; then a copy of `slot.itb` with one byte flipped in the initrd data | good FIT: hashes "sha256+ OK", kernel starts with the FIT's bootargs. Bad FIT: hash error, bootm returns to the prompt. Off-hardware: sandbox `slot-a-hash-mismatch`. |
 | T7 | AXP209 data buffer for the boot counter (P9) | `i2c dev 0; i2c probe` (0x34); `i2c mw 0x34 0x04 0x5a; i2c md 0x34 0x04 2`; `reset` and read the register again (from Linux `i2cget -f -y 0 0x34 0x04`, or from a FEL-started U-Boot); power-cycle without battery, read; with battery, read | value survives the reset (needed by P9); power-cycle behaviour recorded. Also check that Linux's axp20x driver does not write 0x04/0x05. |
-| T7b | Read-retry OTP table (P6) | FEL-start `$OUT/ctnand-rr/u-boot-sunxi-with-spl.bin`; compare the table P6 prints at probe (see `../readretry/BENCH-TEST.md`) with the one the BSP driver logs on the same board | identical values; chip back at level 0 (P6's own checks) |
+| T7b | Read-retry OTP table (P6) | FEL-start `$OUT/ctnand-rr/u-boot-sunxi-with-spl.bin`; compare the table P6 prints at probe (see `BENCH-TEST.md` of [ctnand-readretry](https://github.com/Vicy-DE/ctnand-readretry)) with the one the BSP driver logs on the same board | identical values; chip back at level 0 (P6's own checks) |
 
 ## Stage 2: writes the NAND (designated test board only)
 
 > **Destructive.** These steps erase and program the NAND. Only on the
-> designated test board, after the Linux side (`designs/02b`) has
-> migrated it: chip erased, BBT created by Linux, `rootfs-raw` with
-> mlcguard, UBI and the root UBIFS. Never on boards #2–#4 before the
-> procedure is proven. Keep the FEL recovery (README of `ctnand-bootchain`,
-> design 03 §8.3) at hand.
+> designated test board, after the Linux side has migrated it: chip
+> erased, BBT created by Linux, `rootfs-raw` with mlcguard, UBI and the
+> root UBIFS. Never on a board in use before the procedure is proven.
+> Keep the FEL recovery (design §8.3) at hand.
 
 | ID | Test | Pass | Off-hardware counterpart |
 |---|---|---|---|
@@ -77,7 +78,7 @@ successful read means the content changed.
 | T11 | Power cuts during root writes (100, random) | board reaches a running kernel every time; count of slot boots and of Linux mount failures recorded | linux-ubifs: upper-page cut → slot A (mount fails at the damaged lower page), lower-page cut and reset → `l0` with journal replay |
 | T12 | Power cut at 20 points during `ctnand-bootchain install` and 20 during `ctnand-slot-sync` | boots every time; rerun completes | none |
 | T13 | Real `apt upgrade` with a kernel bump, twice; one `apt autoremove`. Check that the generated `extlinux.conf` has `prompt 0` after `menu title` | new kernel boots from `l0` without a menu prompt; slots follow | sandbox `serial-noise`, linux-ubifs `upgrade-unclean` |
-| T14 | Bad kernels: initrd without the NAND module, forced panic | without P9: manual recovery works; with P9 (`ctnand-bc`): slot A after 3 resets | sandbox `altbootcmd-slots-first` (script only) |
+| T14 | Bad kernels: initrd without the NAND module, forced panic | without P9: manual recovery works; with P9 (`ctnand-bc`): slot A after 3 resets | sandbox `altbootcmd-*` (script only) |
 | T15 | BROM probe points (block 0 copy 1 invalid, copies 2–4 valid, blocks 1–3 erased) | recorded; FEL recovers either way | none |
 | T16 | U-Boot write path diagnosis in one `bootenv` block (special build with that partition writable) | cause of the old `-5` known (informative) | none |
 | T17 | Read-retry: read all of `rootfs` with ECC in `ctnand` and `ctnand-rr`, count uncorrectable pages; warm reset after a retry, SPL still loads | P6 never worse; level 0 restored | none |

@@ -14,16 +14,16 @@ It tries, in this order:
  3. the normal /boot/extlinux/extlinux.conf;
  4. removable media and network.
 
-Steps 2 and 3 share one UBI attach and one UBIFS mount. Attaching the
-3904-block partition is the most expensive step of a boot, and running
-the normal filesystem step twice with two file names would attach and
-mount twice.
+Steps 2 and 3 use one UBI attach and one UBIFS mount. Running the
+normal filesystem step once per file name would unmount and mount
+again in between (about 1000 page reads), and after a failed attach it
+would scan all 3904 blocks a second time with the same result.
 ---
  board/sunxi/ctnand.env | 36 ++++++++++++++++++++++++++++++++++++
  1 file changed, 36 insertions(+)
 
 diff --git a/board/sunxi/ctnand.env b/board/sunxi/ctnand.env
-index 5a0ad9cc59348fbfda763a71d30b971c2353a035..9635ab38702ccfddf5cc9497e685e8f59b5a38e0 100644
+index 5a0ad9cc59348fbfda763a71d30b971c2353a035..35eef3588cad0df9f9163d8df2cede04b658248c 100644
 --- a/board/sunxi/ctnand.env
 +++ b/board/sunxi/ctnand.env
 @@ -71,3 +71,39 @@ ctnand_rescue=
@@ -49,9 +49,9 @@ index 5a0ad9cc59348fbfda763a71d30b971c2353a035..9635ab38702ccfddf5cc9497e685e8f5
 +	run ctnand_rescue
 +
 +/*
-+ * The distro ubifs_boot script with two configuration files. UBI is
-+ * attached and UBIFS mounted once for both: the attach is the most
-+ * expensive step of a boot.
++ * The distro ubifs_boot script with two configuration files on one mount.
++ * Running the filesystem step once per file would mount UBIFS twice and,
++ * when the attach fails, scan the whole partition twice.
 + */
 +bootcmd_ubifs0alt=
 +	if ubi part rootfs && ubifsmount ubi0:rootfs; then
