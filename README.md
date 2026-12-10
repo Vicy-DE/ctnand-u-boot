@@ -90,8 +90,8 @@ Not included: the ct3/ct4 `nand_block_checkbad()` hack (P4 replaces it;
 | `pristine` | none | warning baseline for `tests/` |
 
 Sizes (gcc 15.2): SPL `u-boot-spl.bin` 22 904 B of 24 480 B (1 576 B free,
-P2 adds 112 B); `u-boot.img` 799 596 B (`ctnand`), 802 204 B (`ctnand-rr`),
-803 148 B (`ctnand-bc`). The limit is one block minus one page, 2 088 960 B.
+P2 adds 112 B); `u-boot.img` 799 596 B (`ctnand`), 802 452 B (`ctnand-rr`),
+803 372 B (`ctnand-bc`). The limit is one block minus one page, 2 088 960 B.
 
 | File in `out/<variant>/` | Use |
 |---|---|
