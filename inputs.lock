@@ -1,0 +1,29 @@
+# Pinned external inputs of the build and of the tests. fetch.sh downloads
+# them into dl/ (or $DL) and verifies the sha256; build.sh verifies again.
+#
+#   group   build = needed by build.sh, test = needed only by tests/
+#   sha256  of the file
+#   file    path below dl/
+#   URL...  tried in order
+#
+# Sources: the U-Boot release tarball (ftp.denx.de; sources.openwrt.org
+# mirrors the same file), the public repositories ctnand-readretry and
+# ctnand-dt at fixed commits, and Debian 13 "trixie" packages (deb.debian.org;
+# snapshot.debian.org keeps them after the pool has moved on).
+
+# U-Boot v2023.01
+build 69423bad380f89a0916636e89e6dcbd2e4512d584308d922d1039d1e4331950f u-boot-2023.01.tar.bz2 https://ftp.denx.de/pub/u-boot/u-boot-2023.01.tar.bz2 https://sources.openwrt.org/u-boot-2023.01.tar.bz2
+
+# P6, Hynix read-retry: github.com/Vicy-DE/ctnand-readretry, commit 7524b43be912
+build 3651f3f4b6f0ef8ba042aad6d9df60ba192a4aa42c9f6dbfda1d7fb6174c7e26 ctnand-readretry/P6-hynix-h27ucg8t2atr-read-retry.patch https://raw.githubusercontent.com/Vicy-DE/ctnand-readretry/7524b43be91224b00807782f0bcfafbc14ec1449/uboot/P6-hynix-h27ucg8t2atr-read-retry.patch
+
+# Flash layout and DT overlay: github.com/Vicy-DE/ctnand-dt, commit 8d6e0403245d
+build 60ec265d420e9ae8ee8f54b1f63f43cddcbe6ae0e6f44f49b580f66a21c8fdfd ctnand-dt/generated/uboot-mtdparts.config https://raw.githubusercontent.com/Vicy-DE/ctnand-dt/8d6e0403245deec67fd2c91503bce5c5629814fe/generated/uboot-mtdparts.config
+test 8902c3f38aee1af89e38837687c563c7bcdb9cb0ea38f716c5dd3a16786ca987 ctnand-dt/layout.json https://raw.githubusercontent.com/Vicy-DE/ctnand-dt/8d6e0403245deec67fd2c91503bce5c5629814fe/layout.json
+test 43762bbcb28e978c5958e583c6f45322a724b1ec5b20e17315d36043c4bb9a38 ctnand-dt/ctnand.dtbo https://raw.githubusercontent.com/Vicy-DE/ctnand-dt/8d6e0403245deec67fd2c91503bce5c5629814fe/ctnand.dtbo
+
+# Debian 13: the armmp kernel (zImage and Cubietruck DTB for the test images)
+# and mkfs.ubifs/ubinize 2.3.0 as amd64 builds (run on the build host)
+test ba7f30e021f7ca3c37a73e9208e749ddd90dc80497cecc17877720b5910a08fa debian/linux-image-6.12.121+deb13-armmp_6.12.121-1_armhf.deb https://deb.debian.org/debian-security/pool/updates/main/l/linux/linux-image-6.12.121+deb13-armmp_6.12.121-1_armhf.deb https://snapshot.debian.org/file/87cafd982346b7ac57072c13d394222c07113a0b
+test 4e04edebf19ac1531e8e5649baed2c555d6722896cabbefa3b7a98757cde63f8 debian/mtd-utils_2.3.0-1_amd64.deb https://deb.debian.org/debian/pool/main/m/mtd-utils/mtd-utils_2.3.0-1_amd64.deb https://snapshot.debian.org/file/4cbb43d44b7a5c5fb2fd5590a01ecaab0c4e4a1e
+test b6f9307cfec834d7dc69b6779181ba2487c709bae2be24ac4db9fee476a95acd debian/libiniparser4_4.2.6-1_amd64.deb https://deb.debian.org/debian/pool/main/i/iniparser/libiniparser4_4.2.6-1_amd64.deb https://snapshot.debian.org/file/3c40ed4fea3b71f3934d2c996ae911073ec1a324

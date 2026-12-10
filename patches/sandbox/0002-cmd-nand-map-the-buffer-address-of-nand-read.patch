@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 22:54:26 +0100
+Subject: [PATCH 2/5] cmd: nand: map the buffer address of "nand read"
+
+"nand read" uses its address argument as a pointer. That is correct on
+a board, but in the sandbox the address is an offset into the emulated
+RAM, and the command faults. Map it with map_sysmem(), which is the
+identity everywhere else.
+---
+ cmd/nand.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/cmd/nand.c b/cmd/nand.c
+index 9a723f5757955acc1d9d9177e18ebe501ecd41ec..84f3a1323b6506a09a76a5449fa145a5b903eed2 100644
+--- a/cmd/nand.c
++++ b/cmd/nand.c
+@@ -36,6 +36,7 @@
+ #include <malloc.h>
+ #include <asm/byteorder.h>
+ #include <jffs2/jffs2.h>
++#include <mapmem.h>
+ #include <nand.h>
+ 
+ #include "legacy-mtd-utils.h"
+@@ -733,7 +734,7 @@ static int do_nand(struct cmd_tbl *cmdtp, int flag, int argc,
+ 			if (read)
+ 				ret = nand_read_skip_bad(mtd, off, &rwsize,
+ 							 NULL, maxsize,
+-							 (u_char *)addr);
++							 map_sysmem(addr, rwsize));
+ 			else
+ 				ret = nand_write_skip_bad(mtd, off, &rwsize,
+ 							  NULL, maxsize,

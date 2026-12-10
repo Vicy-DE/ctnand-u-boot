@@ -1,25 +1,25 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vicy-DE <maier_victor@web.de>
 Date: Thu, 10 Dec 2026 22:44:21 +0100
-Subject: [PATCH] fs: ubifs: backport zstd decompression (ctnand P8)
+Subject: [PATCH 05/10] fs: ubifs: add zstd decompression
 
 Debian's kernel and mkfs.ubifs can write UBIFS data nodes compressed
 with zstd (compressor type 3). U-Boot 2023.01 knows only none, lzo and
 zlib and fails on such nodes with "invalid compression type".
 
-Backport the zstd decompressor from fs/ubifs/ubifs.c of U-Boot v2025.04:
-add UBIFS_COMPR_ZSTD and a wrapper around lib/zstd's
-zstd_decompress(struct abuf *, struct abuf *), registered only with
-CONFIG_ZSTD.
+Backport of the decompression part of upstream commit fd083246324f
+("fs: ubifs: Add support for ZSTD decompression") by Piotr Wojtaszczyk,
+released in v2024.10: add UBIFS_COMPR_ZSTD and a wrapper around
+lib/zstd's zstd_decompress(), registered only with CONFIG_ZSTD.
 
-Not needed on U-Boot 2025.x and later, which have it.
+Not needed on U-Boot v2024.10 and later.
 ---
  fs/ubifs/ubifs-media.h |  1 +
  fs/ubifs/ubifs.c       | 37 +++++++++++++++++++++++++++++++++++++
  2 files changed, 38 insertions(+)
 
 diff --git a/fs/ubifs/ubifs-media.h b/fs/ubifs/ubifs-media.h
-index 2b5b26a0..616d4259 100644
+index 2b5b26a01b00733160cd5ab25f2f1731711731bb..616d42598fd4b30d067124ace05c295358583fdf 100644
 --- a/fs/ubifs/ubifs-media.h
 +++ b/fs/ubifs/ubifs-media.h
 @@ -326,6 +326,7 @@ enum {
@@ -31,7 +31,7 @@ index 2b5b26a0..616d4259 100644
  };
  
 diff --git a/fs/ubifs/ubifs.c b/fs/ubifs/ubifs.c
-index d3026e31..c0031c47 100644
+index d3026e3101689205d1052dc2deac67a57d7ec6f6..c0031c47bda3a49860b9189d87c9a52cc9b82340 100644
 --- a/fs/ubifs/ubifs.c
 +++ b/fs/ubifs/ubifs.c
 @@ -27,6 +27,11 @@

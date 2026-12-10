@@ -1,13 +1,17 @@
-# Base series against pristine U-Boot v2023.01, applied in this order by build.sh.
-# P6 (read-retry, ../../readretry/uboot/) follows when present; then optional/ and test/
-# patches per variant (build.sh --list). The ct3/ct4 nand_block_checkbad() change is
-# intentionally absent: P4 replaces it.
-P1-arm-dts-cubietruck-enable-nand.patch
-P2-spl-nand-per-copy-crc-fallback.patch
-P3-sunxi-ctnand-boot-environment.patch
-P4-rawnand-bbt-read-only.patch
-P8-ubifs-zstd-backport.patch
-P10-pxe-strict-fdt.patch
-P11-ubifs-fix-double-free-on-umount.patch
-P12-pxe-honour-prompt.patch
-P13-sunxi-spl-image-builder-reproducible.patch
+# Base series against pristine U-Boot v2023.01. build.sh applies it, in this
+# order, to every variant except "pristine". The IDs are those of the design
+# document and of BENCH-TEST.md.
+#
+# Applied after it: P6 (Hynix read-retry, from the ctnand-readretry
+# repository, pinned in inputs.lock), then the variant's own stack:
+# bootcount/series (P9), spl-test/series (P5) or sandbox/series (T1).
+0001-ARM-dts-sun7i-cubietruck-enable-NAND-for-U-Boot.patch         # P1
+0002-spl-nand-check-the-data-CRC-of-each-U-Boot-copy.patch         # P2
+0003-sunxi-add-a-NAND-boot-environment-for-the-Cubietruck.patch    # P3
+0004-mtd-rawnand-add-a-read-only-mode-for-the-on-flash-BB.patch    # P4
+0005-fs-ubifs-add-zstd-decompression.patch                         # P8
+0006-boot-pxe-optionally-skip-labels-with-an-unusable-DTB.patch    # P10
+0007-fs-ubifs-fix-a-double-free-on-unmount.patch                   # P11a
+0008-fs-ubifs-put-the-inodes-that-the-U-Boot-wrappers-get.patch    # P11b
+0009-boot-pxe-honour-the-prompt-keyword.patch                      # P12
+0010-tools-sunxi-spl-image-builder-make-the-boot0-filler-.patch    # P13

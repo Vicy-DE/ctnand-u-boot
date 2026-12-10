@@ -1,0 +1,3 @@
+# TEST ONLY (design ID P5), variant ctnand-t3: an SPL for bench test T3.
+# On top of the base series and P6. Never written to a boot medium.
+0001-sunxi-spl-TEST-ONLY-load-U-Boot-from-NAND-when-start.patch

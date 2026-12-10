@@ -1,37 +1,100 @@
 #!/bin/bash
-# Every off-hardware test, in order. Exit status 0 only if all pass.
-#   --no-build   use the existing out/ (default: build first)
-#   --no-qemu    skip tests/linux-ubifs (needs qemu-system-arm and ../../test/qemu/out)
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# The single entry point of the off-hardware tests.
 set -uo pipefail
+
+usage() {
+	cat <<'EOT'
+usage: tests/run-all.sh [--no-build] [--no-qemu] [--strict]
+
+Builds every variant, then runs every off-hardware test:
+
+  build         all variants (./build.sh --all), every fragment line in .config,
+                size limits
+  reproducible  a second build of "ctnand" in another directory is identical
+  checkpatch    U-Boot's checkpatch.pl on every patch
+  static        layout, configuration, default environment, DTB, images,
+                patch and license hygiene
+  warnings      no compiler warning that the unpatched tree does not have
+  sandbox       boot-flow scenarios in the U-Boot sandbox on an emulated NAND
+  linux-ubifs   a root UBIFS written by Linux in QEMU, read by U-Boot; needs
+                qemu-system-arm and the ctnand QEMU rig ($QEMU_RIG), skipped
+                without them
+
+  --no-build    test the existing out/ (the reproducibility test still builds)
+  --no-qemu     skip linux-ubifs
+  --strict      a skipped test counts as a failure
+
+Needs the inputs of ./fetch.sh. Exit status 0 only if no test failed.
+Environment: OUT, DL, TEST_WORK, QEMU_RIG and the variables of build.sh.
+EOT
+}
+
 UB=$(cd "$(dirname "$0")/.." && pwd)
-cd "$UB"
-BUILD=1 QEMU=1
+cd "$UB" || exit 1
+BUILD=1 QEMU=1 STRICT=0
 for a; do
 	case $a in
 	--no-build) BUILD=0 ;;
 	--no-qemu) QEMU=0 ;;
-	*) echo "usage: $0 [--no-build] [--no-qemu]"; exit 2 ;;
+	--strict) STRICT=1 ;;
+	-h|--help) usage; exit 0 ;;
+	*) usage >&2; exit 2 ;;
 	esac
 done
+
 rc=0
+summary=()
+# step NAME COMMAND...: run it, record PASS, FAIL or SKIP (exit status 77)
 step() {
-	echo
-	echo "==== $1"
+	local name=$1 t0=$SECONDS status
 	shift
-	"$@" || { rc=1; echo "==== FAILED: $*"; }
+	echo
+	echo "==== $name"
+	"$@"
+	case $? in
+	0) status=PASS ;;
+	77) status=SKIP; [ $STRICT = 0 ] || rc=1 ;;
+	*) status=FAIL; rc=1 ;;
+	esac
+	summary+=("$(printf '%-4s  %-13s %4d s' "$status" "$name" $((SECONDS - t0)))")
 }
+
+./fetch.sh --check >/dev/null || { echo "run-all: inputs missing or changed, run ./fetch.sh" >&2; exit 1; }
+
+start=$SECONDS
+repro=
 if [ $BUILD = 1 ]; then
-	step "build (all variants, pristine baseline, sandbox)" ./build.sh ctnand ctnand-rr ctnand-bc ctnand-t3 pristine sandbox
+	# the second build for the reproducibility test runs beside the main one
+	repro=$(mktemp -d "${TMPDIR:-/tmp}/ctnand-repro.XXXXXX")
+	trap 'rm -rf "$repro"' EXIT
+	OUT=$repro/out WORK=$repro/build ./build.sh ctnand > "$repro/build.log" 2>&1 &
+	repro_pid=$!
+	step build ./build.sh --all
+	if wait $repro_pid; then
+		step reproducible tests/check-reproducible.sh --compare "$repro/out"
+	else
+		step reproducible tail -n 20 "$repro/build.log"
+		rc=1
+	fi
+else
+	step reproducible tests/check-reproducible.sh
 fi
-step "static checks" python3 tests/check-static.py
-step "compiler warnings vs pristine" python3 tests/check-warnings.py
-step "reproducible build" tests/check-reproducible.sh
-[ -x tests/dl/mkfs.ubifs ] || step "fetch Debian mtd-utils (once)" tests/fetch-mtd-utils.sh
-step "sandbox: test images" python3 tests/sandbox/mkimages.py
-step "sandbox: boot-flow scenarios" python3 tests/sandbox/run.py
+step checkpatch tests/check-patches.sh
+step static python3 tests/check-static.py
+step warnings python3 tests/check-warnings.py
+step sandbox-images python3 tests/sandbox/mkimages.py
+step sandbox python3 tests/sandbox/run.py
 if [ $QEMU = 1 ]; then
-	step "Linux-written UBIFS (QEMU) read by U-Boot" python3 tests/linux-ubifs/linux_ubifs.py
+	step linux-ubifs python3 tests/linux-ubifs/linux_ubifs.py
+else
+	summary+=("SKIP  linux-ubifs   (--no-qemu)")
+	[ $STRICT = 0 ] || rc=1
 fi
+
 echo
-[ $rc = 0 ] && echo "run-all: ALL PASSED" || echo "run-all: FAILURES (see above)"
+echo "==== summary ($((SECONDS - start)) s)"
+printf '%s\n' "${summary[@]}"
+if [ $rc = 0 ]; then echo "run-all: ALL PASSED"; else echo "run-all: FAILURES (see above)"; fi
 exit $rc

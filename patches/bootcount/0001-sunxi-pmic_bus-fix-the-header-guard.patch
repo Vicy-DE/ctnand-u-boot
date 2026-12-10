@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 22:45:25 +0100
+Subject: [PATCH 1/3] sunxi: pmic_bus: fix the header guard
+
+The guard tests _SUNXI_PMIC_BUS_H but defines _SUNXI_PMIS_BUS_H, so the
+header is not protected against double inclusion, and GCC 15 reports
+it with -Wheader-guard for every file that includes it.
+---
+ arch/arm/include/asm/arch-sunxi/pmic_bus.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm/include/asm/arch-sunxi/pmic_bus.h b/arch/arm/include/asm/arch-sunxi/pmic_bus.h
+index 3ccfe138f39124d45c353b1620d203b7aa21f022..5ab9b2809f29ee151fa9fc410ae07cb5cec99039 100644
+--- a/arch/arm/include/asm/arch-sunxi/pmic_bus.h
++++ b/arch/arm/include/asm/arch-sunxi/pmic_bus.h
+@@ -6,7 +6,7 @@
+  */
+ 
+ #ifndef _SUNXI_PMIC_BUS_H
+-#define _SUNXI_PMIS_BUS_H
++#define _SUNXI_PMIC_BUS_H
+ 
+ int pmic_bus_init(void);
+ int pmic_bus_read(u8 reg, u8 *data);

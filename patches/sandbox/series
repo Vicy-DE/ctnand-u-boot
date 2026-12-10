@@ -1,0 +1,8 @@
+# TEST ONLY (design ID T1), variant sandbox: what the U-Boot sandbox needs to
+# run the boot-flow tests on an emulated Cubietruck NAND. On top of the base
+# series. 0001-0003 are sandbox fixes, 0004-0005 the test vehicle.
+0001-sandbox-add-asm-atomic.h.patch
+0002-cmd-nand-map-the-buffer-address-of-nand-read.patch
+0003-fs-sandbox-do-not-let-the-host-filesystem-claim-othe.patch
+0004-mtd-rawnand-TEST-ONLY-sandbox-emulator-of-the-Cubiet.patch
+0005-sandbox-bootm-TEST-ONLY-report-the-images-a-board-wo.patch

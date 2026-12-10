@@ -1,76 +1,25 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vicy-DE <maier_victor@web.de>
 Date: Thu, 10 Dec 2026 22:45:25 +0100
-Subject: [PATCH] bootcount: add an AXP209 data-buffer backend (ctnand P9,
- optional)
+Subject: [PATCH 2/3] bootcount: add an AXP209 data-buffer backend
 
 Store the boot counter in two data buffer registers of the AXP209 PMIC
 (count and a magic byte), through the sunxi PMIC bus helpers. The PMIC
 keeps its registers across a SoC reset, so a reset loop is counted
-without writing any flash.
-
-ctnand environment: with CONFIG_BOOTCOUNT_LIMIT, altbootcmd tries the
-FIT slots first, then the previous kernel from extlinux-prev.conf, then
-the normal flow. Slots first because they hold the last kernels that
-completed a boot and do not depend on UBI or UBIFS; this also covers a
-U-Boot that crashes or hangs while reading a damaged filesystem.
+without writing any flash. A power cycle without a backup battery may
+clear the registers, which only restarts the count.
 
 The booted system must reset the count register once the boot is
 complete (for example i2cset -f -y 0 0x34 0x04 0).
-
-Also fix the header guard typo in pmic_bus.h (_SUNXI_PMIS_BUS_H), which
-GCC reports with -Wheader-guard for every file that includes it.
 ---
- arch/arm/include/asm/arch-sunxi/pmic_bus.h |  2 +-
- board/sunxi/ctnand.env                     | 19 ++++++++++
- drivers/bootcount/Kconfig                  | 23 +++++++++++++
- drivers/bootcount/Makefile                 |  1 +
- drivers/bootcount/bootcount_axp209.c       | 40 ++++++++++++++++++++++
- 5 files changed, 84 insertions(+), 1 deletion(-)
+ drivers/bootcount/Kconfig            | 23 ++++++++++++++++
+ drivers/bootcount/Makefile           |  1 +
+ drivers/bootcount/bootcount_axp209.c | 40 ++++++++++++++++++++++++++++
+ 3 files changed, 64 insertions(+)
  create mode 100644 drivers/bootcount/bootcount_axp209.c
 
-diff --git a/arch/arm/include/asm/arch-sunxi/pmic_bus.h b/arch/arm/include/asm/arch-sunxi/pmic_bus.h
-index 3ccfe138..5ab9b280 100644
---- a/arch/arm/include/asm/arch-sunxi/pmic_bus.h
-+++ b/arch/arm/include/asm/arch-sunxi/pmic_bus.h
-@@ -6,7 +6,7 @@
-  */
- 
- #ifndef _SUNXI_PMIC_BUS_H
--#define _SUNXI_PMIS_BUS_H
-+#define _SUNXI_PMIC_BUS_H
- 
- int pmic_bus_init(void);
- int pmic_bus_read(u8 reg, u8 *data);
-diff --git a/board/sunxi/ctnand.env b/board/sunxi/ctnand.env
-index 8bbb688f..3818ed3e 100644
---- a/board/sunxi/ctnand.env
-+++ b/board/sunxi/ctnand.env
-@@ -70,3 +70,22 @@ ctnand_rescue=
- 	echo ctnand: trying removable media and network;
- 	setenv boot_targets mmc0 scsi0 usb0 pxe dhcp;
- 	run distro_bootcmd
-+
-+#ifdef CONFIG_BOOTCOUNT_LIMIT
-+/*
-+ * Run instead of bootcmd after more than CONFIG_BOOTCOUNT_BOOTLIMIT starts
-+ * without a completed boot (the booted system resets the counter). The
-+ * FIT slots hold the last kernels that completed a boot and do not depend
-+ * on UBI or UBIFS, so they come first: this also covers a U-Boot that
-+ * crashes or hangs while reading a damaged UBIFS. Then the previous
-+ * kernel from extlinux-prev.conf, then the normal flow.
-+ */
-+altbootcmd=
-+	echo ctnand: boot limit reached, trying the FIT slots first;
-+	run ctnand_slots;
-+	setenv boot_syslinux_conf extlinux/extlinux-prev.conf;
-+	run ctnand_fs;
-+	setenv boot_syslinux_conf extlinux/extlinux.conf;
-+	run ctnand_fs;
-+	run ctnand_rescue
-+#endif
 diff --git a/drivers/bootcount/Kconfig b/drivers/bootcount/Kconfig
-index 8d6424c9..f24f124b 100644
+index 8d6424c9da109c4bb695dfc13b79ecac53b4720b..f24f124b5858020f98e2a357eb2f63fe2f2ecb7e 100644
 --- a/drivers/bootcount/Kconfig
 +++ b/drivers/bootcount/Kconfig
 @@ -91,6 +91,29 @@ config BOOTCOUNT_AT91
@@ -104,7 +53,7 @@ index 8d6424c9..f24f124b 100644
          bool "Boot counter in a device-model device"
  	help
 diff --git a/drivers/bootcount/Makefile b/drivers/bootcount/Makefile
-index b65959a3..bbb73db1 100644
+index b65959a384b9cf05d27d58587f75644c56802456..bbb73db1346931c70efe9bdddd6fd64768cede47 100644
 --- a/drivers/bootcount/Makefile
 +++ b/drivers/bootcount/Makefile
 @@ -3,6 +3,7 @@
@@ -117,7 +66,7 @@ index b65959a3..bbb73db1 100644
  obj-$(CONFIG_BOOTCOUNT_ENV)	+= bootcount_env.o
 diff --git a/drivers/bootcount/bootcount_axp209.c b/drivers/bootcount/bootcount_axp209.c
 new file mode 100644
-index 00000000..0b41bbfd
+index 0000000000000000000000000000000000000000..0b41bbfd40a49ebaa20d89fc27c2eb1993357de1
 --- /dev/null
 +++ b/drivers/bootcount/bootcount_axp209.c
 @@ -0,0 +1,40 @@

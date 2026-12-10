@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """U-Boot reads a root UBIFS that Linux wrote through mlcguard.
 
-1. Guest (QEMU, Debian armmp 6.12 + simmlc + mlcguard of ../../../test/qemu,
-   init = ./init): ubiformat the 3904-PEB "rootfs", install a Debian-like
-   /boot (kernels A and B), clean unmount.
+1. Guest (QEMU, Debian armmp 6.12 with the simmlc and mlcguard modules of
+   the ctnand QEMU rig, init = ./init): ubiformat the 3904-PEB "rootfs",
+   install a Debian-like /boot (kernels A and B), clean unmount.
 2. On copies of that flash: install kernel C like apt + u-boot-menu, then
    reset without unmounting (unclean UBIFS, C only in the journal); and the
    same with power cuts at the N-th upper-page program (paired lower page
@@ -16,7 +17,13 @@
 Expected: clean -> l0 = A; unclean upgrade -> l0 = C (journal replayed in
 RAM); every cut -> some consistent kernel (A, B, C or a slot), no write.
 
-Usage: linux_ubifs.py [--cuts N,N,...] [--blocks 4032]
+The rig is a directory with vmlinuz (Debian's armmp kernel) and initrd.img
+(busybox, mtd-utils, the kernel's UBI/UBIFS modules, simmlc.ko and
+mlcguard.ko): $QEMU_RIG, default ../ctnand-qemu-rig/out next to this
+repository. Without it, or without qemu-system-arm, the test is skipped
+(exit status 77).
+
+Usage: linux_ubifs.py [--cuts N,N,...] [--blocks 4032] [-j N]
 """
 
 import argparse
@@ -30,15 +37,15 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-UB = os.path.dirname(os.path.dirname(HERE))
-CT = os.path.dirname(UB)
-sys.path.insert(0, os.path.join(UB, "tests/sandbox"))
+sys.path[:0] = [os.path.dirname(HERE), os.path.join(os.path.dirname(HERE), "sandbox")]
+import inputs as I         # noqa: E402
 import mkimages as MK      # noqa: E402
 import nandimg as N        # noqa: E402
 import run as R            # noqa: E402
 
-RIG = os.path.join(CT, "test/qemu/out")
-WORK = os.path.join(UB, "tests/work/linux")
+RIG = I.QEMU_RIG
+WORK = os.path.join(I.TEST_WORK, "linux")
+SKIP = 77
 KVER_C = "6.12.122+deb13-armmp"
 
 
@@ -113,13 +120,16 @@ def qemu(disk, initrd, append, log, timeout=1800):
 
 
 def simmlc_to_nand(store, nand_path, first_block, slots):
-    """simmlc backing store (../../../test/qemu/simmlc/simmlc.c) -> ctsim image."""
+    """simmlc backing store (simmlc.c of the QEMU rig) -> ctsim image."""
     with open(store, "rb") as f:
         hdr = f.read(48)
         assert hdr[:8] == b"SIMMLC01", "not a simmlc store"
         _ver, blocks, ppb, ws, oob = struct.unpack("<5I", hdr[8:28])
         assert ppb == N.PPB and ws == N.PAGE
-        rnd = lambda x, a: (x + a - 1) // a * a
+
+        def rnd(x, a):
+            return (x + a - 1) // a * a
+
         npages = blocks * ppb
         off_state = rnd(4096 + blocks * 16, 4096)
         off_oob = rnd(off_state + npages, 4096)
@@ -154,9 +164,18 @@ def main():
     ap.add_argument("--cuts", default="u40,u150,u300,u500,u700,l20,l100,l250,l500,l900",
                     help="u<N>: cut at the N-th upper-page program, l<N>: lower-page program")
     ap.add_argument("--blocks", type=int, default=4032)
+    ap.add_argument("-j", type=int, default=max(2, (os.cpu_count() or 4) // 2),
+                    help="guests and sandbox runs at the same time")
     args = ap.parse_args()
+    missing = [p for p in (os.path.join(RIG, "vmlinuz"), os.path.join(RIG, "initrd.img"))
+               if not os.path.exists(p)]
+    if missing or not shutil.which("qemu-system-arm"):
+        print("SKIP  linux-ubifs: %s" % ("no QEMU rig (%s); set QEMU_RIG" % ", ".join(missing)
+                                         if missing else "qemu-system-arm not installed"))
+        return SKIP
+    I.require(os.path.join(I.TEST_WORK, "facts.json"), MK.VMLINUZ, MK.DTB, MK.DTBO, MK.LAYOUT)
     os.makedirs(WORK, exist_ok=True)
-    with open(os.path.join(UB, "tests/work/facts.json")) as f:
+    with open(os.path.join(I.TEST_WORK, "facts.json")) as f:
         facts = json.load(f)
     with open(MK.VMLINUZ, "rb") as f:
         k_a = f.read()
@@ -169,7 +188,7 @@ def main():
         known["initrds"]["linux-" + k] = MK.crc(initrd[k])
     slots = []
     for s in ("slot-a", "slot-b"):
-        with open(os.path.join(UB, "tests/work", s + ".itb"), "rb") as f:
+        with open(os.path.join(I.TEST_WORK, s + ".itb"), "rb") as f:
             slots.append(f.read())
 
     initrd_img = build_initrd(kern, initrd)
@@ -200,17 +219,22 @@ def main():
             return name, store, "reset after upgrade"
         return name, store, "cut %s page" % ("upper+partner" if kind == 2 else "lower")
 
-    results = []
-    with concurrent.futures.ThreadPoolExecutor(4) as ex:
-        guests = list(ex.map(guest, cases))
-    fails = 0
-    for name, store, how in guests:
+    def uboot(g):
+        name, store, how = g
         if name == "clean":
             store = base
         nand = os.path.join(WORK, name + ".nand")
         damaged, programmed = simmlc_to_nand(store, nand, 60, slots)
         log = R.run_sandbox(os.path.join(WORK, "runs", name), nand, {"ecc": damaged}, "ctnand",
                             "run ctnand_bootcmd", 600)
+        return name, how, damaged, programmed, log
+
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(args.j) as ex:
+        guests = list(ex.map(guest, cases))
+        booted_logs = list(ex.map(uboot, guests))
+    fails = 0
+    for name, how, damaged, programmed, log in booted_logs:
         expect = {"clean": "linux-A", "upgrade-unclean": "linux-C"}.get(name)
         _, booted, errs = R.check(name, log, known, expect if expect else "any", [], [])
         if not expect:      # cut cases: any consistent boot is a pass
@@ -226,6 +250,7 @@ def main():
             print("        " + e)
     with open(os.path.join(WORK, "results.json"), "w") as f:
         json.dump(results, f, indent=1)
+    print("%d/%d cases passed; logs in %s" % (len(results) - fails, len(results), WORK))
     return 1 if fails else 0
 
 

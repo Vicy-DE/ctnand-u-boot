@@ -1,26 +1,8 @@
-# build products
-*.o
-*.ko
-*.mod
-*.mod.c
-*.mod.o
-*.cmd
-.*.cmd
-*.a
-*.so
-Module.symvers
-modules.order
-.tmp_versions/
-build-user/
+# generated: downloads (fetch.sh), build trees and outputs (build.sh),
+# test images and logs (tests/)
+/dl/
+/build/
+/out/
+/tests/work/
 __pycache__/
 *.pyc
-*.log
-.cache/
-secrets.sh
-# unpacked trees, build outputs, downloads, test work dirs
-build/
-out/
-tests/dl/
-tests/work/
-tests/**/work/
-*.img

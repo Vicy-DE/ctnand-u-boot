@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 23:12:46 +0100
+Subject: [PATCH 08/10] fs: ubifs: put the inodes that the U-Boot wrappers get
+
+ubifs_findfile() gets an inode for every path component and never puts
+it, and ubifs_fill_super() does the same with the root inode, so every
+file lookup and every mount leaks memory. A boot that reads
+extlinux.conf, several kernels and initrds and then falls back to
+another boot source does many lookups.
+
+Put the inode of the last path component and of every symlink that is
+followed, and the root inode after the mount.
+
+Backport of upstream commit d16bda85ff07 ("ubifs: Call ubifs_iput when
+ubifs_iget is used") by Michael Trimarchi, released in v2024.10.
+---
+ fs/ubifs/super.c | 1 +
+ fs/ubifs/ubifs.c | 7 ++++++-
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/fs/ubifs/super.c b/fs/ubifs/super.c
+index c1dacd863e9b0ab4c2a83f9c1c7b6aee95fedb77..4ec0b2cca93d7a10f13fdfbddeec4b3c49dae9c2 100644
+--- a/fs/ubifs/super.c
++++ b/fs/ubifs/super.c
+@@ -2323,6 +2323,7 @@ static int ubifs_fill_super(struct super_block *sb, void *data, int silent)
+ 		goto out_umount;
+ 	}
+ #else
++	ubifs_iput(root);
+ 	sb->s_root = NULL;
+ #endif
+ 
+diff --git a/fs/ubifs/ubifs.c b/fs/ubifs/ubifs.c
+index a309724dc92a0793aeaa942db5c6e83d3e555c00..98b51af1ff55cf742cfcb9ad2e279d22cc9224ae 100644
+--- a/fs/ubifs/ubifs.c
++++ b/fs/ubifs/ubifs.c
+@@ -553,6 +553,7 @@ static unsigned long ubifs_findfile(struct super_block *sb, char *filename)
+ 
+ 			/* We have some sort of symlink recursion, bail out */
+ 			if (symlink_count++ > 8) {
++				ubifs_iput(inode);
+ 				printf("Symlink recursion, aborting\n");
+ 				return 0;
+ 			}
+@@ -564,6 +565,7 @@ static unsigned long ubifs_findfile(struct super_block *sb, char *filename)
+ 				 * the leading slash */
+ 				next = name = link_name + 1;
+ 				root_inum = 1;
++				ubifs_iput(inode);
+ 				continue;
+ 			}
+ 			/* Relative to cur dir */
+@@ -571,6 +573,7 @@ static unsigned long ubifs_findfile(struct super_block *sb, char *filename)
+ 					link_name, next == NULL ? "" : next);
+ 			memcpy(symlinkpath, buf, sizeof(buf));
+ 			next = name = symlinkpath;
++			ubifs_iput(inode);
+ 			continue;
+ 		}
+ 
+@@ -579,8 +582,10 @@ static unsigned long ubifs_findfile(struct super_block *sb, char *filename)
+ 		 */
+ 
+ 		/* Found the node!  */
+-		if (!next || *next == '\0')
++		if (!next || *next == '\0') {
++			ubifs_iput(inode);
+ 			return inum;
++		}
+ 
+ 		root_inum = inum;
+ 		name = next;

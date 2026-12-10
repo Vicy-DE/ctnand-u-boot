@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Build the NAND images for the sandbox boot-flow tests (run.py).
 
-Inputs (read-only): Debian's armmp kernel and Cubietruck DTB from
-../../test/qemu/dl, the ctnand overlay and layout from ../../dt, the
-sandbox build (mkimage), Debian's mkfs.ubifs/ubinize 2.3.0 (tests/dl).
-Output: WORK/ with NAND images (*.nand), payload files and facts.json
-(CRC of every kernel/initrd, NAND pages for fault injection).
+Inputs (from fetch.sh and build.sh, see tests/inputs.py): Debian's armmp
+kernel and Cubietruck DTB, the ctnand overlay and layout.json of ctnand-dt,
+Debian's mkfs.ubifs/ubinize 2.3.0, and mkimage of the sandbox build.
+Output: tests/work/ with NAND images (*.nand, sparse), payload files and
+facts.json (CRC of every kernel/initrd, NAND pages for fault injection).
 
 The root filesystem is built like a Debian /boot on UBIFS: two kernels
 with initrd and DTB, ctnand.dtbo, and an extlinux.conf as written by
@@ -22,21 +23,14 @@ import subprocess
 import sys
 import zlib
 
-import nandimg as N
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import inputs as I         # noqa: E402
+import nandimg as N        # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-UB = os.path.dirname(os.path.dirname(HERE))            # ctnand/u-boot
-CT = os.path.dirname(UB)                                # ctnand
-KVER_A = "6.12.121+deb13-armmp"
+KVER_A = I.KVER
 KVER_B = "6.12.120+deb13-armmp"                        # "previous" kernel (l1)
-DEB = os.path.join(CT, "test/qemu/dl/linux-image-armmp/x")
-VMLINUZ = os.path.join(DEB, "boot/vmlinuz-" + KVER_A)
-DTB = os.path.join(DEB, "usr/lib/linux-image-%s/sun7i-a20-cubietruck.dtb" % KVER_A)
-DTBO = os.path.join(CT, "dt/ctnand.dtbo")
-LAYOUT = os.path.join(CT, "dt/layout.json")
-MKIMAGE = os.path.join(UB, "build/sandbox/tools/mkimage")
-MKFS = os.path.join(UB, "tests/dl/mkfs.ubifs")
-UBINIZE = os.path.join(UB, "tests/dl/ubinize")
+VMLINUZ, DTB, DTBO, LAYOUT = I.VMLINUZ, I.DTB, I.DTBO, I.LAYOUT_JSON
+MKIMAGE, MKFS, UBINIZE = I.MKIMAGE, I.MKFS_UBIFS, I.UBINIZE
 
 LEB_SIZE = 2 * 1024 * 1024 - 2 * N.PAGE     # 2 080 768: EC + VID page
 MAX_LEB = 3820                              # 3904 PEBs - 80 bad reserve - 4
@@ -71,11 +65,11 @@ def rnd(n, seed):
     return random.Random(seed).randbytes(n)
 
 
-def extlinux_conf():
-    """As u-boot-menu writes it with the settings of design 03 section 7.1."""
+def extlinux_conf(kvers=(KVER_A, KVER_B)):
+    """As u-boot-menu writes it (U_BOOT_PROMPT=0): label l<i> boots kvers[i]."""
     out = ["## /boot/extlinux/extlinux.conf (test copy, format of u-boot-menu)",
            "", "default l0", "menu title U-Boot menu", "prompt 0", "timeout 10", ""]
-    for i, k in ((0, KVER_A), (1, KVER_B)):
+    for i, k in enumerate(kvers):
         for suffix, extra in (("", ""), ("r", " single")):
             out += ["label l%d%s" % (i, suffix),
                     "\tmenu label Debian GNU/Linux 13 (trixie) %s%s" % (k, " (rescue target)" if suffix else ""),
@@ -98,9 +92,9 @@ def make_tree(root, files, drop=()):
             f.write(data)
 
 
-def make_ubi(work, name, files, drop=()):
+def make_ubi(work, name, files, drop=(), add=None):
     tree = os.path.join(work, "tree-" + name)
-    make_tree(tree, files, drop)
+    make_tree(tree, dict(files, **(add or {})), drop)
     fs = os.path.join(work, name + ".ubifs")
     ubi = os.path.join(work, name + ".ubi")
     run(MKFS, "-r", tree, "-m", str(N.PAGE), "-e", str(LEB_SIZE), "-c", str(MAX_LEB),
@@ -162,10 +156,8 @@ def make_fit(work, name, kernel, initrd, bootargs):
 
 
 def main(work):
+    I.require(MKIMAGE, MKFS, UBINIZE, VMLINUZ, DTB, DTBO, LAYOUT)
     os.makedirs(work, exist_ok=True)
-    for tool in (MKIMAGE, MKFS, UBINIZE, VMLINUZ, DTB, DTBO, LAYOUT):
-        if not os.path.exists(tool):
-            sys.exit("mkimages: missing %s" % tool)
     parts = N.load_layout(LAYOUT)
     with open(VMLINUZ, "rb") as f:
         k_a = f.read()
@@ -198,6 +190,9 @@ def main(work):
                              drop=("/usr/lib/linux-image-%s/sun7i-a20-cubietruck.dtb" % KVER_A,)),
         "nooverlay": make_ubi(work, "nooverlay", files, drop=("/boot/dtbo/ctnand.dtbo",)),
         "noconf": make_ubi(work, "noconf", files, drop=("/boot/extlinux/extlinux.conf",)),
+        # extlinux-prev.conf of the boot counter: the previous kernel only
+        "prevconf": make_ubi(work, "prevconf", files, add={
+            "/boot/extlinux/extlinux-prev.conf": extlinux_conf((KVER_B,)).encode()}),
     }
     print("mkimages: FIT slots")
     fit_a = make_fit(work, "slot-a", kernels["slot-a"], initrds["slot-a"], APPEND + " ctnand.src=slot-a")
@@ -261,6 +256,8 @@ def main(work):
     build("nofs-noslots", None, slot_a=None, slot_b=None)
     build("nobbt", ubi["good"], bbt="none", bad_blocks=False)
     build("bbt-mainonly", ubi["good"], bbt="main")
+    build("noslots", ubi["good"], slot_a=None, slot_b=None)
+    build("prevconf-noslots", ubi["prevconf"], slot_a=None, slot_b=None)
 
     with open(os.path.join(work, "facts.json"), "w") as f:
         json.dump(facts, f, indent=1, sort_keys=True)
@@ -270,4 +267,4 @@ def main(work):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else os.path.join(UB, "tests/work"))
+    main(sys.argv[1] if len(sys.argv) > 1 else I.TEST_WORK)

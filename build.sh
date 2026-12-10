@@ -1,30 +1,53 @@
 #!/bin/bash
-# Reproducible build of the ctnand U-Boot: pristine U-Boot 2023.01 from the
-# local tarball + patches/ (+ the read-retry patch P6 if present).
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
-#   ./build.sh                 build the default variants (see VARIANTS below)
-#   ./build.sh ctnand sandbox  build the named variants only
-#   ./build.sh --list          show the variants and what they contain
-#
-# Every variant is built from a fresh copy of the tarball in build/<variant>/
-# and its results go to out/<variant>/ (see README.md for the file list).
-# Nothing is fetched from the network.
-#
-# Environment overrides: TARBALL P6 LAYOUT OUT WORK CROSS_COMPILE JOBS
-# SOURCE_DATE_EPOCH KEEP_BUILD=1 (keep build/<variant>/ after success).
+# Reproducible build of the ctnand U-Boot: pristine U-Boot 2023.01 plus the
+# patch stacks in patches/ and the read-retry patch P6.
 set -euo pipefail
 
-HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-CTNAND=$(cd "$HERE/.." && pwd)
+usage() {
+	cat <<'EOT'
+usage: ./build.sh [variant...]     build the named variants (default: the four
+                                   board variants)
+       ./build.sh --all            board variants, sandbox and pristine
+       ./build.sh --list           show the variants and what they contain
+       ./build.sh -h | --help      this text
 
-TARBALL=${TARBALL:-$(cd "$CTNAND/.." && pwd)/uboot-2023.01.tar.bz2}
-TARBALL_SHA256=69423bad380f89a0916636e89e6dcbd2e4512d584308d922d1039d1e4331950f
-P6=${P6:-$CTNAND/readretry/uboot/P6-hynix-h27ucg8t2atr-read-retry.patch}
-LAYOUT=${LAYOUT:-$CTNAND/dt/generated/uboot-mtdparts.config}
+Every variant is built from a fresh copy of the pinned U-Boot tarball in
+build/<variant>/ and its results go to out/<variant>/ (file list: README.md).
+Several variants are built in parallel. The inputs come from ./fetch.sh;
+build.sh itself never uses the network.
+
+Environment:
+  DL                 download directory of fetch.sh             [./dl]
+  TARBALL            U-Boot 2023.01 tarball (sha256 is checked)  [$DL/u-boot-2023.01.tar.bz2]
+  P6                 read-retry patch; a path that does not exist
+                     builds without it and skips ctnand-rr       [$DL/ctnand-readretry/P6-...patch]
+  LAYOUT             config fragment with MTDIDS/MTDPARTS        [$DL/ctnand-dt/generated/uboot-mtdparts.config]
+  OUT                output directory                            [./out]
+  WORK               build directory                             [./build]
+  CROSS_COMPILE      ARM toolchain prefix                        [arm-linux-gnueabihf-]
+  JOBS               parallel compile jobs in total              [number of CPUs]
+  PARALLEL           variants built at the same time             [4]
+  SOURCE_DATE_EPOCH  build date                                  [1796860800]
+  KEEP_BUILD=1       keep build/<variant>/ (a git tree with one commit per
+                     patch) after a successful build
+  CTNAND_BUILD_ID    replaces the hash of the inputs in the version string;
+                     only for comparing the binaries of two patch sets
+EOT
+}
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DL=${DL:-$HERE/dl}
+LOCK=$HERE/inputs.lock
+TARBALL=${TARBALL:-$DL/u-boot-2023.01.tar.bz2}
+P6=${P6:-$DL/ctnand-readretry/P6-hynix-h27ucg8t2atr-read-retry.patch}
+LAYOUT=${LAYOUT:-$DL/ctnand-dt/generated/uboot-mtdparts.config}
 OUT=${OUT:-$HERE/out}
 WORK=${WORK:-$HERE/build}
 CROSS_COMPILE=${CROSS_COMPILE:-arm-linux-gnueabihf-}
 JOBS=${JOBS:-$(nproc)}
+PARALLEL=${PARALLEL:-4}
 # 2026-12-10 00:00 UTC; fixes the version date and the uImage timestamps
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1796860800}
 export LC_ALL=C TZ=UTC
@@ -36,16 +59,18 @@ die() { echo "build.sh: ERROR: $*" >&2; exit 1; }
 log() { echo "build.sh: $*"; }
 
 # ---- variants -------------------------------------------------------------
-# name : defconfig : extra patches (after the base series) : extra fragments
-# "P6?" means: P6 if the file exists. The base series is patches/series.
-VARIANTS_DEFAULT="ctnand ctnand-rr ctnand-bc ctnand-t3"
+# name : defconfig : patch stacks after the base series : extra fragments
+# A stack is a directory of patches/ with a series file. "P6" is the
+# read-retry patch, "P6?" the same if the file exists. NONE: no patch at all.
+VARIANTS_BOARD="ctnand ctnand-rr ctnand-bc ctnand-t3"
+VARIANTS_ALL="$VARIANTS_BOARD sandbox pristine"
 variant_spec() {
 	case $1 in
 	ctnand)    echo "Cubietruck_defconfig::" ;;
 	ctnand-rr) echo "Cubietruck_defconfig:P6:" ;;
-	ctnand-bc) echo "Cubietruck_defconfig:P6? optional/P9-bootcount-axp209.patch:ctnand-bootcount.config" ;;
-	ctnand-t3) echo "Cubietruck_defconfig:P6? test/P5-sunxi-test-force-nand-spl.patch:ctnand-t3-test.config" ;;
-	sandbox)   echo "sandbox_defconfig:test/T1-sandbox-ctnand-nand-emulator.patch:sandbox-ctnand.config" ;;
+	ctnand-bc) echo "Cubietruck_defconfig:P6? bootcount:ctnand-bootcount.config" ;;
+	ctnand-t3) echo "Cubietruck_defconfig:P6? spl-test:ctnand-t3-test.config" ;;
+	sandbox)   echo "sandbox_defconfig:sandbox:sandbox-ctnand.config" ;;
 	pristine)  echo "Cubietruck_defconfig:NONE:" ;;
 	*) return 1 ;;
 	esac
@@ -53,8 +78,8 @@ variant_spec() {
 variant_about() {
 	case $1 in
 	ctnand)    echo "production image, base series without P6" ;;
-	ctnand-rr) echo "production image, base series + P6 read-retry (needs \$P6)" ;;
-	ctnand-bc) echo "base [+ P6] + P9 boot counter (optional feature)" ;;
+	ctnand-rr) echo "production image, base series + P6 read-retry" ;;
+	ctnand-bc) echo "base [+ P6] + boot counter P9 (optional feature)" ;;
 	ctnand-t3) echo "base [+ P6] + P5: TEST SPL that loads U-Boot from NAND when FEL-started (bench T3 only)" ;;
 	sandbox)   echo "host sandbox build with a NAND emulator, for tests/ only" ;;
 	pristine)  echo "unpatched tree, same fragments: warning baseline for tests/" ;;
@@ -68,20 +93,31 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 # ---- helpers --------------------------------------------------------------
 check_tools() {
 	local t
-	for t in git make gcc bison flex python3 sha256sum tar bzip2; do
+	for t in git make gcc bison flex python3 sha256sum tar bzip2 awk; do
 		command -v "$t" >/dev/null || die "missing host tool: $t"
 	done
 }
 
-unpack() { # dir
-	[ -f "$TARBALL" ] || die "tarball not found: $TARBALL"
-	[ "$(sha "$TARBALL")" = "$TARBALL_SHA256" ] || die "tarball sha256 mismatch: $TARBALL"
-	rm -rf "$1"
-	mkdir -p "$1"
-	tar -xjf "$TARBALL" -C "$1" --strip-components=1
-	git -C "$1" init -q
-	git -C "$1" add -A
-	gitc "$1" commit -q -m "U-Boot v2023.01 (pristine tarball)"
+# Files below $DL must match inputs.lock; files given through TARBALL, P6 or
+# LAYOUT from elsewhere are the caller's choice and are only recorded.
+verify_locked() { # file
+	local rel want
+	case $1 in "$DL"/*) rel=${1#"$DL"/} ;; *) return 0 ;; esac
+	want=$(awk -v f="$rel" '$3 == f { print $2 }' "$LOCK")
+	[ -n "$want" ] || return 0
+	[ "$(sha "$1")" = "$want" ] || die "sha256 mismatch (inputs.lock): $1"
+}
+
+check_inputs() {
+	local tarball_sha
+	tarball_sha=$(awk '$3 == "u-boot-2023.01.tar.bz2" { print $2 }' "$LOCK")
+	[ -n "$tarball_sha" ] || die "no tarball entry in $LOCK"
+	[ -f "$TARBALL" ] || die "U-Boot tarball not found: $TARBALL (run ./fetch.sh)"
+	[ "$(sha "$TARBALL")" = "$tarball_sha" ] || die "not the pristine U-Boot 2023.01 tarball (sha256 mismatch): $TARBALL"
+	[ -f "$LAYOUT" ] || die "layout fragment not found: $LAYOUT (run ./fetch.sh)"
+	verify_locked "$LAYOUT"
+	if have_p6; then verify_locked "$P6"; fi
+	TARBALL_SHA256=$tarball_sha
 }
 
 # transient commits in the build tree: neutral committer, fixed date
@@ -90,7 +126,16 @@ gitc() {
 	GIT_AUTHOR_NAME=ctnand-build GIT_AUTHOR_EMAIL=build@invalid \
 	GIT_COMMITTER_NAME=ctnand-build GIT_COMMITTER_EMAIL=build@invalid \
 	GIT_AUTHOR_DATE="@$SOURCE_DATE_EPOCH" GIT_COMMITTER_DATE="@$SOURCE_DATE_EPOCH" \
-		git -C "$d" -c commit.gpgsign=false "$@"
+		git -C "$d" -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
+}
+
+unpack() { # dir
+	rm -rf "$1"
+	mkdir -p "$1"
+	tar -xjf "$TARBALL" -C "$1" --strip-components=1
+	git -C "$1" init -q
+	git -C "$1" add -A
+	gitc "$1" commit -q -m "U-Boot v2023.01 (pristine tarball)"
 }
 
 apply_patch() { # srcdir patchfile
@@ -102,6 +147,19 @@ apply_patch() { # srcdir patchfile
 		git -C "$src" apply --index "$p" || die "cannot apply $p"
 		gitc "$src" commit -q -m "$(basename "$p")"
 	fi
+}
+
+# Patch files of a stack (a directory with a series file), one per line
+stack_patches() { # dir
+	local dir=$1 p
+	[ -f "$dir/series" ] || die "no series file in $dir"
+	while read -r p; do
+		p=${p%%#*}
+		p=${p%"${p##*[![:space:]]}"}
+		[ -n "$p" ] || continue
+		[ -f "$dir/$p" ] || die "$dir/series names a missing patch: $p"
+		echo "$dir/$p"
+	done < "$dir/series"
 }
 
 # Bool symbols that a patch adds (+config FOO / +	bool), one per line
@@ -134,24 +192,22 @@ check_fragments() { # config frag...
 kval() { sed -n "s/^$1=//p" "$2" | tr -d '"'; }
 
 # ---- one variant ----------------------------------------------------------
-build_variant() {
-	local v=$1 spec defconfig extra frags src out id p f
+build_variant() { # variant jobs
+	local v=$1 jobs=$2 spec defconfig stacks frags src out id p f s with_p6=0
 	spec=$(variant_spec "$v") || die "unknown variant $v (see --list)"
-	IFS=: read -r defconfig extra frags <<<"$spec"
+	IFS=: read -r defconfig stacks frags <<<"$spec"
 	src=$WORK/$v
 	out=$OUT/$v
 
 	local -a plist=() flist=()
-	if [ "$extra" != NONE ]; then
-		while read -r p; do
-			case $p in ''|\#*) continue ;; esac
-			plist+=("$PATCHES/$p")
-		done < "$PATCHES/series"
-		for p in $extra; do
-			case $p in
-			P6)  have_p6 || die "variant $v needs P6, not found: $P6"; plist+=("$P6") ;;
-			P6\?) have_p6 && plist+=("$P6") ;;
-			*)   plist+=("$PATCHES/$p") ;;
+	if [ "$stacks" != NONE ]; then
+		mapfile -t plist < <(stack_patches "$PATCHES")
+		for s in $stacks; do
+			case $s in
+			P6)  have_p6 || die "variant $v needs P6, not found: $P6 (run ./fetch.sh)"
+			     plist+=("$P6"); with_p6=1 ;;
+			P6\?) if have_p6; then plist+=("$P6"); with_p6=1; fi ;;
+			*)   while read -r p; do plist+=("$p"); done < <(stack_patches "$PATCHES/$s") ;;
 			esac
 		done
 	fi
@@ -162,40 +218,41 @@ build_variant() {
 		flist=("$CONFIGS/ctnand.config" "$LAYOUT")
 		for f in $frags; do flist+=("$CONFIGS/$f"); done
 	fi
-	[ -f "$LAYOUT" ] || die "layout fragment not found: $LAYOUT (generate it with ../dt/gen-layout.py)"
 
 	log "=== $v: $(variant_about "$v")"
 	unpack "$src"
 	for p in "${plist[@]}"; do
-		[ -f "$p" ] || die "patch not found: $p"
-		log "apply $(basename "$p")"
+		log "$v: apply ${p#"$PATCHES"/}"
 		apply_patch "$src" "$p"
 	done
 
 	# P6 adds its own Kconfig switches: enable every bool it introduces
 	local rrfrag=$src/ctnand-p6.config
-	: > "$rrfrag"
-	if printf '%s\n' "${plist[@]}" | grep -qxF "$P6"; then
+	if [ $with_p6 = 1 ]; then
 		patch_new_bools "$P6" | sed 's/^/CONFIG_/; s/$/=y/' > "$rrfrag"
 		[ -s "$rrfrag" ] || log "note: P6 adds no bool Kconfig symbol"
 		flist+=("$rrfrag")
 	fi
 
-	# Inputs fix the version suffix, so the banner names the exact build.
+	# The inputs fix the version suffix, so the banner names the exact
+	# build. Patches are named relative to patches/ (P6 by its file name).
 	{
-		echo "tarball $TARBALL_SHA256"
-		for p in "${plist[@]}"; do echo "patch $(sha "$p") $(basename "$p")"; done
+		echo "tarball $TARBALL_SHA256 u-boot-2023.01.tar.bz2"
+		for p in "${plist[@]}"; do
+			case $p in "$PATCHES"/*) f=${p#"$PATCHES"/} ;; *) f=$(basename "$p") ;; esac
+			echo "patch $(sha "$p") $f"
+		done
 		for f in "${flist[@]}"; do echo "fragment $(sha "$f") $(basename "$f")"; done
 		echo "defconfig $defconfig"
 	} > "$src/ctnand-inputs.txt"
-	id=$(sha "$src/ctnand-inputs.txt" | cut -c1-8)
+	id=${CTNAND_BUILD_ID:-$(sha "$src/ctnand-inputs.txt" | cut -c1-8)}
 
 	# configure
 	local -a mk=(make -C "$src")
 	[ "$v" = sandbox ] || mk+=(CROSS_COMPILE="$CROSS_COMPILE")
 	"${mk[@]}" -s "$defconfig" >/dev/null
 	(cd "$src" && ./scripts/kconfig/merge_config.sh -m .config "${flist[@]}" >"$src/merge.log" 2>&1) \
-		|| { cat "$src/merge.log"; die "merge_config failed"; }
+		|| { cat "$src/merge.log"; die "$v: merge_config failed"; }
 	"${mk[@]}" -s olddefconfig >/dev/null
 	if [ "$v" != pristine ]; then
 		check_fragments "$src/.config" "${flist[@]}" \
@@ -204,36 +261,45 @@ build_variant() {
 
 	# build; binman needs pylibfdt (swig), which is optional here
 	local binman=0
-	python3 -c 'import libfdt' 2>/dev/null && binman=1
+	if python3 -c 'import libfdt' 2>/dev/null; then binman=1; fi
 	local -a targets
 	if [ "$v" = sandbox ]; then
 		targets=(u-boot u-boot.dtb)
 	else
 		targets=(u-boot.img u-boot-dtb.bin spl/sunxi-spl.bin spl/sunxi-spl-with-ecc.bin u-boot-initial-env)
-		[ $binman = 1 ] && targets+=(all)
+		[ $binman = 0 ] || targets+=(all)
 	fi
 	local -a mkargs=(LOCALVERSION="-ctnand-$id" KBUILD_BUILD_USER=ctnand KBUILD_BUILD_HOST=build)
 	[ $binman = 1 ] || mkargs+=(CONFIG_PYLIBFDT=)
-	[ "$v" = sandbox ] && mkargs+=(NO_SDL=1)
-	log "make ${targets[*]}  (LOCALVERSION=-ctnand-$id)"
-	if ! "${mk[@]}" "${mkargs[@]}" -j"$JOBS" "${targets[@]}" > "$src/build.log" 2>&1; then
+	[ "$v" != sandbox ] || mkargs+=(NO_SDL=1)
+	log "$v: make ${targets[*]}  (LOCALVERSION=-ctnand-$id, -j$jobs)"
+	if ! "${mk[@]}" "${mkargs[@]}" -j"$jobs" "${targets[@]}" > "$src/build.log" 2>&1; then
 		tail -n 40 "$src/build.log"
 		die "$v: build failed, full log in $src/build.log"
 	fi
 
 	rm -rf "$out"; mkdir -p "$out"
 	cp "$src/build.log" "$src/.config" "$src/ctnand-inputs.txt" "$out/"
-	grep -E '(^|[^a-z])warning:' "$src/build.log" > "$out/warnings.txt" || true
+	# warnings without the build directory, comparable between variants
+	grep -E '(^|[^a-z])warning:' "$src/build.log" | sed "s|$src/||g" > "$out/warnings.txt" || true
 	"${mk[@]}" -s savedefconfig >/dev/null && cp "$src/defconfig" "$out/defconfig"
 
-	if [ "$v" = sandbox ]; then
-		cp "$src/u-boot" "$src/u-boot.dtb" "$out/"
-	else
+	case $v in
+	sandbox)
+		# mkimage of the same tree builds the FIT images of the tests
+		cp "$src/u-boot" "$src/u-boot.dtb" "$src/tools/mkimage" "$out/" ;;
+	pristine)
 		collect_arm "$src" "$out" $binman
-	fi
-	manifest "$v" "$src" "$out" "$id" "${plist[@]}" -- "${flist[@]}"
-	[ "${KEEP_BUILD:-0}" = 1 ] || [ "$v" = sandbox ] || [ "$v" = pristine ] || rm -rf "$src"
-	log "$v done: $out"
+		# U-Boot's checkpatch for tests/check-patches.sh
+		mkdir -p "$out/checkpatch"
+		cp "$src/scripts/checkpatch.pl" "$src/scripts/spelling.txt" \
+		   "$src/scripts/const_structs.checkpatch" "$src/.checkpatch.conf" "$out/checkpatch/" ;;
+	*)
+		collect_arm "$src" "$out" $binman ;;
+	esac
+	manifest "$v" "$src" "$out" "$id" $with_p6
+	[ "${KEEP_BUILD:-0}" = 1 ] || rm -rf "$src"
+	log "$v: done, $out"
 }
 
 collect_arm() { # src out binman
@@ -260,14 +326,18 @@ collect_arm() { # src out binman
 
 	# size limits
 	max=$(( $(kval CONFIG_SPL_MAX_SIZE "$cfg") ))
-	[ "$(stat -c %s "$src/spl/u-boot-spl.bin")" -le "$max" ] || die "u-boot-spl.bin exceeds SPL_MAX_SIZE ($max)"
+	spl=$(stat -c %s "$src/spl/u-boot-spl.bin")
+	[ "$spl" -le "$max" ] || die "u-boot-spl.bin ($spl B) exceeds SPL_MAX_SIZE ($max B)"
 	img=$(stat -c %s "$src/u-boot.img")
 	limit=$(( $(kval CONFIG_SYS_NAND_BLOCK_SIZE "$cfg") - $(kval CONFIG_SYS_NAND_PAGE_SIZE "$cfg") ))
 	[ "$img" -le "$limit" ] || die "u-boot.img ($img B) does not fit one block minus one page ($limit B)"
+	echo "$spl $max $img $limit" > "$out/.sizes"
 }
 
-manifest() { # variant src out id patches... -- fragments...
-	local v=$1 src=$2 out=$3 id=$4 f; shift 4
+# The manifest names no host path, so that two builds of the same inputs in
+# different directories give the same file.
+manifest() { # variant src out id with_p6
+	local v=$1 src=$2 out=$3 id=$4 with_p6=$5 f kind hash name spl max img limit
 	{
 		echo "# ctnand U-Boot build manifest"
 		echo "variant        $v"
@@ -275,19 +345,26 @@ manifest() { # variant src out id patches... -- fragments...
 		echo "layout         $(sed -n 's/.*layout "\([^"]*\)".*/\1/p' "$LAYOUT" | head -n1)"
 		echo "source_date    $SOURCE_DATE_EPOCH"
 		if [ "$v" = sandbox ]; then echo "compiler       $(gcc --version | head -n1)"
-		else echo "compiler       $(${CROSS_COMPILE}gcc --version | head -n1)"; fi
-		echo "p6             $(have_p6 && echo "present: $P6" || echo "absent: $P6")"
+		else echo "compiler       $("${CROSS_COMPILE}gcc" --version | head -n1)"; fi
+		echo "read_retry     $([ "$with_p6" = 1 ] && echo "yes (P6)" || echo no)"
+		if [ -f "$out/.sizes" ]; then
+			read -r spl max img limit < "$out/.sizes"
+			echo "spl_size       $spl of $max B ($((max - spl)) free)"
+			echo "uboot_size     $img of $limit B ($((limit - img)) free)"
+			rm -f "$out/.sizes"
+		fi
 		echo
 		echo "# inputs (sha256)"
-		echo "tarball        $TARBALL_SHA256  $(basename "$TARBALL")"
-		while [ $# -gt 0 ] && [ "$1" != -- ]; do
-			echo "patch          $(sha "$1")  $(basename "$1")"; shift
-		done
-		shift
-		for f; do
-			echo "fragment       $(sha "$f")  $(basename "$f")"
-			case $f in "$src"/*) sed 's/^/                 generated: /' "$f" ;; esac
-		done
+		while read -r kind hash name; do
+			if [ "$kind" = defconfig ]; then
+				printf '%-14s %s\n' "$kind" "$hash"
+				continue
+			fi
+			printf '%-14s %s  %s\n' "$kind" "$hash" "$name"
+			if [ "$name" = ctnand-p6.config ]; then
+				sed 's/^/                 generated: /' "$src/ctnand-p6.config"
+			fi
+		done < "$src/ctnand-inputs.txt"
 		echo
 		echo "# outputs (sha256, size)"
 		for f in "$out"/*.bin "$out"/*.img "$out"/u-boot "$out"/u-boot.dtb "$out"/u-boot-initial-env; do
@@ -299,24 +376,71 @@ manifest() { # variant src out id patches... -- fragments...
 }
 
 # ---- main -----------------------------------------------------------------
-if [ "${1:-}" = --list ]; then
-	for v in $VARIANTS_DEFAULT sandbox pristine; do
-		printf '%-10s %s\n' "$v" "$(variant_about "$v")"
-	done
-	have_p6 && echo "P6: $P6" || echo "P6: not present ($P6); ctnand-rr is skipped"
-	exit 0
-fi
+variants=()
+for arg; do
+	case $arg in
+	-h|--help) usage; exit 0 ;;
+	--list)
+		for v in $VARIANTS_ALL; do
+			printf '%-10s %s\n' "$v" "$(variant_about "$v")"
+		done
+		if have_p6; then echo "P6: $P6"
+		else echo "P6: not present ($P6); ctnand-rr is skipped"; fi
+		exit 0 ;;
+	--all) read -r -a variants <<<"$VARIANTS_ALL" ;;
+	-*) usage >&2; exit 2 ;;
+	*) variant_spec "$arg" >/dev/null || die "unknown variant: $arg (see --list)"
+	   variants+=("$arg") ;;
+	esac
+done
+[ ${#variants[@]} -gt 0 ] || read -r -a variants <<<"$VARIANTS_BOARD"
 
 check_tools
-command -v "${CROSS_COMPILE}gcc" >/dev/null || die "cross compiler ${CROSS_COMPILE}gcc not found"
-
-if [ $# -eq 0 ]; then
-	set -- $VARIANTS_DEFAULT
-fi
-for v; do
+check_inputs
+todo=()
+for v in "${variants[@]}"; do
 	if [ "$v" = ctnand-rr ] && ! have_p6; then
 		log "skip ctnand-rr: P6 not present ($P6)"
 		continue
 	fi
-	build_variant "$v"
+	if [ "$v" != sandbox ]; then
+		command -v "${CROSS_COMPILE}gcc" >/dev/null || die "cross compiler ${CROSS_COMPILE}gcc not found"
+	fi
+	todo+=("$v")
 done
+[ ${#todo[@]} -gt 0 ] || die "nothing to build"
+mkdir -p "$OUT" "$WORK"
+
+par=$PARALLEL
+[ "$par" -le ${#todo[@]} ] || par=${#todo[@]}
+[ "$par" -ge 1 ] || par=1
+if [ "$par" = 1 ]; then
+	for v in "${todo[@]}"; do build_variant "$v" "$JOBS"; done
+	exit 0
+fi
+
+# Several variants at a time, each with its share of the compile jobs. Each
+# writes to its own log; a failed variant shows the end of its log.
+jobs_each=$(( (JOBS + par - 1) / par + 1 ))
+mkdir -p "$WORK/log"
+failed=()
+running=()
+reap() { # wait for the oldest running variant
+	local v=${running[0]%%:*} pid=${running[0]##*:}
+	running=("${running[@]:1}")
+	if wait "$pid"; then
+		tail -n 1 "$WORK/log/$v.log"
+	else
+		failed+=("$v")
+		echo "build.sh: $v FAILED, end of $WORK/log/$v.log:" >&2
+		tail -n 45 "$WORK/log/$v.log" >&2
+	fi
+}
+log "building ${todo[*]} ($par at a time, -j$jobs_each each)"
+for v in "${todo[@]}"; do
+	[ ${#running[@]} -lt "$par" ] || reap
+	( build_variant "$v" "$jobs_each" ) > "$WORK/log/$v.log" 2>&1 &
+	running+=("$v:$!")
+done
+while [ ${#running[@]} -gt 0 ]; do reap; done
+[ ${#failed[@]} -eq 0 ] || die "failed: ${failed[*]}"

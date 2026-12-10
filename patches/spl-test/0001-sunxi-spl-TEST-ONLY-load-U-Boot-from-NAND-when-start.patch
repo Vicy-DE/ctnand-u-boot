@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vicy-DE <maier_victor@web.de>
 Date: Thu, 10 Dec 2026 22:45:58 +0100
-Subject: [PATCH] sunxi: TEST ONLY: let a FEL-started SPL load U-Boot from NAND
- (ctnand P5)
+Subject: [PATCH] sunxi: spl: TEST ONLY: load U-Boot from NAND when started
+ over FEL
 
 Add CONFIG_SPL_SUNXI_TEST_FORCE_NAND. With it the SPL always reports
 NAND as its boot device, so "sunxi-fel spl" runs the real SPL NAND
@@ -16,7 +16,7 @@ Bench builds only; never write such an SPL to a boot medium.
  2 files changed, 15 insertions(+)
 
 diff --git a/arch/arm/mach-sunxi/Kconfig b/arch/arm/mach-sunxi/Kconfig
-index dbe6005d..4b33780f 100644
+index dbe6005daab1448e507bafc5d25e008841bc17c3..4b33780f7a170da1c94d1a65dbd33aafbf00baff 100644
 --- a/arch/arm/mach-sunxi/Kconfig
 +++ b/arch/arm/mach-sunxi/Kconfig
 @@ -599,6 +599,17 @@ config SYS_CLK_FREQ
@@ -38,7 +38,7 @@ index dbe6005d..4b33780f 100644
  	default "suniv" if MACH_SUNIV
  	default "sun4i" if MACH_SUN4I
 diff --git a/arch/arm/mach-sunxi/board.c b/arch/arm/mach-sunxi/board.c
-index 0c4b6dd1..749ade8b 100644
+index 0c4b6dd1ca3544b854d12d46d084a355d12997f8..749ade8b5d380a16fb64d4c1736904be2f4f8bd6 100644
 --- a/arch/arm/mach-sunxi/board.c
 +++ b/arch/arm/mach-sunxi/board.c
 @@ -266,6 +266,10 @@ uint32_t sunxi_get_boot_device(void)

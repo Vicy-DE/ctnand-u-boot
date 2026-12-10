@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Zero new compiler/linker warnings.
 
 ARM variants: every warning (file, message; positions removed, counted
 with multiplicity) must also occur in out/pristine, the unpatched tree
-built by build.sh with the same configuration fragments.
+built by build.sh with the same configuration fragments. build.sh removes
+the build directory from the messages.
 
 sandbox (test build, no unpatched baseline): no warning in a file that any
 patch in patches/ touches.
@@ -15,13 +17,10 @@ import os
 import re
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-UB = os.path.dirname(HERE)
-OUT = os.path.join(UB, "out")
+from inputs import OUT, UB
 
 
 def norm(line):
-    line = re.sub(r"^.*?/build/[^/]+/", "", line)      # absolute build path
     line = re.sub(r"^(\./)+", "", line)
     line = re.sub(r":\d+(:\d+)?:", ":", line, count=1)  # line:col
     return line.strip()
@@ -42,7 +41,7 @@ def touched_files():
 def main():
     rc = 0
     if not os.path.exists(os.path.join(OUT, "pristine/warnings.txt")):
-        sys.exit("check-warnings: out/pristine missing (./build.sh pristine)")
+        sys.exit("check-warnings: %s/pristine missing (./build.sh pristine)" % OUT)
     base = warnings("pristine")
     for d in sorted(glob.glob(os.path.join(OUT, "*/warnings.txt"))):
         v = os.path.basename(os.path.dirname(d))

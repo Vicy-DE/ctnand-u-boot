@@ -1,12 +1,13 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vicy-DE <maier_victor@web.de>
 Date: Thu, 10 Dec 2026 22:41:39 +0100
-Subject: [PATCH] ARM: dts: sun7i: cubietruck: enable NAND for U-Boot (ctnand
- P1)
+Subject: [PATCH 01/10] ARM: dts: sun7i: cubietruck: enable NAND for U-Boot
 
 Enable the A20 NAND controller in U-Boot's copy of the Cubietruck
 device tree, with the page format that mainline Linux uses for the
-Hynix H27UCG8T2ATR: hardware BCH, 40 bits per 1024-byte step.
+Hynix H27UCG8T2ATR: hardware BCH, 40 bits per 1024-byte step. U-Boot
+reads the UBI partition that Linux writes, so both must use the same
+ECC layout.
 
 nand-on-flash-bbt makes U-Boot use the bad-block table that Linux keeps
 in the last four blocks. It must only be combined with
@@ -22,7 +23,7 @@ changed.
 
 diff --git a/arch/arm/dts/sun7i-a20-cubietruck-u-boot.dtsi b/arch/arm/dts/sun7i-a20-cubietruck-u-boot.dtsi
 new file mode 100644
-index 00000000..c556f0ed
+index 0000000000000000000000000000000000000000..c556f0ed868d8709dac1cd1e73a5575ad0d6e68f
 --- /dev/null
 +++ b/arch/arm/dts/sun7i-a20-cubietruck-u-boot.dtsi
 @@ -0,0 +1,30 @@

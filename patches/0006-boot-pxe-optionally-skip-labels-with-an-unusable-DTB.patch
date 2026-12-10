@@ -1,8 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vicy-DE <maier_victor@web.de>
 Date: Thu, 10 Dec 2026 22:45:01 +0100
-Subject: [PATCH] boot: pxe: optionally skip labels with an unusable DTB
- (ctnand P10)
+Subject: [PATCH 06/10] boot: pxe: optionally skip labels with an unusable DTB
 
 sysboot falls back to the next label when a label's kernel or initrd
 cannot be loaded, but not when its device tree is missing:
@@ -28,7 +27,7 @@ way.
  2 files changed, 40 insertions(+), 8 deletions(-)
 
 diff --git a/boot/Kconfig b/boot/Kconfig
-index 424ad0e4..d0d26950 100644
+index 424ad0e466dab4be0eeb563bdef0166e49e7e8eb..d0d2695015e16caeff0f78a66c8cde1a6cd4b8b5 100644
 --- a/boot/Kconfig
 +++ b/boot/Kconfig
 @@ -350,6 +350,20 @@ config PXE_UTILS
@@ -53,7 +52,7 @@ index 424ad0e4..d0d26950 100644
  	bool "Standard boot support"
  	default y
 diff --git a/boot/pxe_utils.c b/boot/pxe_utils.c
-index 099aa2f4..14a471d8 100644
+index 099aa2f4bc7a8645b213a3c37cacc473a6d876e4..14a471d86610010ad7c540d7a2b29857822d67e7 100644
 --- a/boot/pxe_utils.c
 +++ b/boot/pxe_utils.c
 @@ -385,28 +385,33 @@ err:

@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 22:54:26 +0100
+Subject: [PATCH 5/5] sandbox: bootm: TEST ONLY: report the images a board
+ would start
+
+With CONFIG_NAND_CTSIM, the sandbox bootm prints the CRC32 of the
+kernel and initrd it would start, the status of the NAND controller in
+the device tree passed to the kernel, the bootargs and the emulator's
+counters ("ctsim-boot: ..." and "ctsim: ..."), then exits like a real
+boot. The boot-flow tests use these lines to tell which boot path was
+taken, that the images are intact and belong together, and how many
+NAND page reads the path cost.
+---
+ arch/sandbox/lib/bootm.c | 47 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 47 insertions(+)
+
+diff --git a/arch/sandbox/lib/bootm.c b/arch/sandbox/lib/bootm.c
+index 28f4a746fb660cf339c661c89f860e6022cee40e..2f3245d2b5ba342d34744d45298b1e4d5e5c5227 100644
+--- a/arch/sandbox/lib/bootm.c
++++ b/arch/sandbox/lib/bootm.c
+@@ -6,8 +6,13 @@
+ 
+ #include <common.h>
+ #include <bootstage.h>
++#include <command.h>
+ #include <image.h>
++#include <mapmem.h>
++#include <os.h>
+ #include <asm/io.h>
++#include <linux/libfdt.h>
++#include <u-boot/crc.h>
+ 
+ #define	LINUX_ARM_ZIMAGE_MAGIC	0x016f2818
+ 
+@@ -64,6 +69,46 @@ static int boot_prep_linux(struct bootm_headers *images)
+ 	return 0;
+ }
+ 
++/*
++ * ctnand tests (CONFIG_NAND_CTSIM): print what a real board would start now
++ * and end the run there, as a real boot would. The CRCs identify the exact
++ * kernel and initrd bytes; "nfc" is the status of the NAND controller in the
++ * DTB passed to the kernel (set by the ctnand overlay). The ctsim command
++ * adds the emulator's counters.
++ */
++static void __noreturn ctsim_boot_report(struct bootm_headers *images)
++{
++	ulong start = images->os.image_start, len = images->os.image_len;
++	ulong rd_len = images->rd_end - images->rd_start;
++	const char *bootargs = "", *nfc = "no-fdt";
++	void *fdt = images->ft_addr;
++
++	if (!len) {
++		/* bootz: no image header, the zImage header has the size */
++		u32 *zh = map_sysmem(images->ep, 0);
++
++		if (le32_to_cpu(zh[9]) == LINUX_ARM_ZIMAGE_MAGIC) {
++			start = images->ep;
++			len = le32_to_cpu(zh[11]) - le32_to_cpu(zh[10]);
++		}
++	}
++	if (fdt && !fdt_check_header(fdt)) {
++		int node = fdt_path_offset(fdt, "/chosen");
++
++		if (node >= 0 && fdt_getprop(fdt, node, "bootargs", NULL))
++			bootargs = fdt_getprop(fdt, node, "bootargs", NULL);
++		node = fdt_path_offset(fdt, "/soc/nand-controller@1c03000");
++		nfc = node < 0 ? "absent" :
++		      fdt_getprop(fdt, node, "status", NULL) ?: "okay";
++	}
++	printf("ctsim-boot: kernel crc32=%08x len=%lu initrd crc32=%08x len=%lu nfc=%s bootargs=\"%s\"\n",
++	       len ? crc32(0, map_sysmem(start, len), len) : 0, len,
++	       rd_len ? crc32(0, map_sysmem(images->rd_start, rd_len), rd_len) : 0,
++	       rd_len, nfc, bootargs);
++	run_command("ctsim", 0);
++	os_exit(0);
++}
++
+ int do_bootm_linux(int flag, int argc, char *argv[], struct bootm_headers *images)
+ {
+ 	if (flag & BOOTM_STATE_OS_PREP)
+@@ -73,6 +118,8 @@ int do_bootm_linux(int flag, int argc, char *argv[], struct bootm_headers *image
+ 		bootstage_mark(BOOTSTAGE_ID_RUN_OS);
+ 		printf("## Transferring control to Linux (at address %08lx)...\n",
+ 		       images->ep);
++		if (IS_ENABLED(CONFIG_NAND_CTSIM) && (flag & BOOTM_STATE_OS_GO))
++			ctsim_boot_report(images);
+ 		printf("sandbox: continuing, as we cannot run Linux\n");
+ 	}
+ 

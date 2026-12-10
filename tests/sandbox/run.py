@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Boot-flow tests: the production environment in the sandbox on the ctsim
 NAND emulator. Run mkimages.py first.
 
@@ -10,12 +11,18 @@ for the kernel a board would start, then exits; the CRCs name the boot
 path (l0, l1 = extlinux labels; slot-a, slot-b = FIT slots).
 
 Checked for every scenario, besides its expected boot path:
-  - no program, erase or mark-bad reached the NAND ("ctsim: REFUSED"),
+  - no program, erase or mark-bad reached the NAND ("ctsim: REFUSED",
+    refused_writes=0),
   - no attempt to write the bad-block table,
   - kernel and initrd CRC belong to the same boot path (nothing corrupt
     or mixed is started), and the DTB has the NAND controller enabled.
 
-Usage: run.py [-j N] [-k] [scenario...]   (-k: keep going, list all failures)
+The summary shows the NAND page reads and the UBI attaches of each path
+(the emulator's counters); sandbox-results.json keeps them.
+
+Usage: run.py [-j N] [--env-out DIR] [scenario...]
+  --env-out DIR   take <variant>/u-boot-initial-env from DIR instead of out/
+                  (to run the scenarios with the environment of another build)
 """
 
 import argparse
@@ -26,12 +33,12 @@ import re
 import subprocess
 import sys
 
-import nandimg as N
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import inputs as I         # noqa: E402
+import nandimg as N        # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-UB = os.path.dirname(os.path.dirname(HERE))
-OUT = os.path.join(UB, "out")
-WORK = os.path.join(UB, "tests/work")
+OUT = I.OUT
+WORK = I.TEST_WORK
 SANDBOX = os.path.join(OUT, "sandbox/u-boot")
 SANDBOX_DTB = os.path.join(OUT, "sandbox/u-boot.dtb")
 ENV = {"ctnand": os.path.join(OUT, "ctnand/u-boot-initial-env"),
@@ -50,7 +57,13 @@ NOISE = b"x\r1\r\x1b[A q\r" * 64
 
 # name: (image, faults, env, commands, expected boot, must-contain, must-not-contain)
 # faults: {"ecc": [...], "flips": [(page, n)], "bad": [blocks]}, pages via F().
+# must-contain: a string, or (string, n) for exactly n occurrences.
 BOOT = "run ctnand_bootcmd"
+# The rescue step ends in PXE and DHCP, which nothing answers in the sandbox.
+# One second per BOOTP attempt instead of U-Boot's default is enough to see
+# that the step ran; "ctsim" then prints the counters (no boot does it).
+NO_NET_WAIT = "setenv bootpretryperiod 1000; "
+ATTACH = "ubi0: attaching mtd"
 SCENARIOS = {
     # --- primary path ---------------------------------------------------------------
     "normal": ("good", {}, "ctnand", BOOT, "l0",
@@ -90,8 +103,9 @@ SCENARIOS = {
                           ["ctnand: FIT slot boot-a failed"], []),
     "slot-a-erased": ("nofs-slota-erased", {}, "ctnand", BOOT, "slot-b",
                       ["ctnand: FIT slot boot-a failed"], []),
-    "nothing-bootable": ("nofs-noslots", {}, "ctnand", BOOT, None,
-                         ["ctnand: no bootable FIT slot", "ctnand: trying removable media and network"], []),
+    "nothing-bootable": ("nofs-noslots", {}, "ctnand", NO_NET_WAIT + BOOT + "; ctsim", None,
+                         ["ctnand: no bootable FIT slot", "ctnand: trying removable media and network",
+                          "BOOTP broadcast", (ATTACH, 1)], []),
     # --- ECC bitflips at or above the threshold are corrected data -------------------
     "bitflips-fs-and-slot": ("good", {"flips": [(F("page_kernel_l0"), 35), (F("page_initrd_l0"), 38),
                                                 (F("pages_master", 0), 31)]},
@@ -109,7 +123,25 @@ SCENARIOS = {
                             "l0", ["  01a00000", "  05000000", "  19000000"], []),
     # --- optional boot counter: altbootcmd tries the slots first (P9) ------------------
     "altbootcmd-slots-first": ("good", {}, "ctnand-bc", "run altbootcmd", "slot-a",
-                               ["ctnand: boot limit reached"], ["Retrieving file"]),
+                               ["ctnand: boot limit reached"], ["Retrieving file", ATTACH]),
+    # no slot: previous kernel from extlinux-prev.conf, then extlinux.conf, on one attach
+    "altbootcmd-prev-conf": ("prevconf-noslots", {}, "ctnand-bc", "run altbootcmd", "l1",
+                             ["ctnand: no bootable FIT slot",
+                              "Retrieving file: /boot/extlinux/extlinux-prev.conf", (ATTACH, 1)],
+                             ["Retrieving file: /boot/extlinux/extlinux.conf"]),
+    "altbootcmd-prev-conf-missing": ("noslots", {}, "ctnand-bc", "run altbootcmd", "l0",
+                                     ["ctnand: no bootable FIT slot",
+                                      "Retrieving file: /boot/extlinux/extlinux.conf", (ATTACH, 1)],
+                                     ["extlinux-prev.conf"]),
+    "altbootcmd-prev-kernel-unreadable": ("prevconf-noslots", {"ecc": [F("page_kernel_l1")]}, "ctnand-bc",
+                                          "run altbootcmd", "l0",
+                                          ["Retrieving file: /boot/extlinux/extlinux-prev.conf",
+                                           "Retrieving file: /boot/extlinux/extlinux.conf", (ATTACH, 1),
+                                           ("Unmounting UBIFS", 0)], []),
+    "altbootcmd-nothing-bootable": ("nofs-noslots", {}, "ctnand-bc",
+                                    NO_NET_WAIT + "run altbootcmd; ctsim", None,
+                                    ["ctnand: no bootable FIT slot",
+                                     "ctnand: trying removable media and network", (ATTACH, 1)], []),
     # --- UBIFS content: zstd nodes from Debian's mkfs.ubifs ------------------------------
     "zstd-file-read": ("good", {}, "ctnand",
                        "ubi part rootfs; ubifsmount ubi0:rootfs; ubifsls /boot; "
@@ -161,11 +193,20 @@ def run_one(name, facts, timeout):
     log = run_sandbox(os.path.join(WORK, "runs", name), facts["images"][image]["path"],
                       resolved, env, cmds % subst, timeout,
                       NOISE if name == "serial-noise" else None)
-    return check(name, log, facts, expect, [m % subst for m in must], mustnot)
+    must = [m if isinstance(m, tuple) else m % subst for m in must]
+    return check(name, log, facts, expect, must, mustnot) + counters(log)[:2]
+
+
+def counters(log):
+    """(page reads, UBI attaches) of a run; reads is None without a counter line."""
+    m = re.findall(r"ctsim: page_reads=(\d+) ecc_failed=\d+ refused_writes=(\d+)", log)
+    return (int(m[-1][0]) if m else None, log.count(ATTACH), int(m[-1][1]) if m else None)
 
 
 def check(name, log, facts, expect, must, mustnot):
     errs = []
+    if counters(log)[2]:
+        errs.append("write attempts counted by the emulator: %d" % counters(log)[2])
     if "TIMEOUT" in log:
         errs.append("timed out")
     if "SANDBOX EXIT" in log:
@@ -196,7 +237,10 @@ def check(name, log, facts, expect, must, mustnot):
     if expect != booted:
         errs.append("expected boot %s, got %s" % (expect, booted))
     for m in must:
-        if m not in log:
+        if isinstance(m, tuple):
+            if log.count(m[0]) != m[1]:
+                errs.append("%r: %d times in output, expected %d" % (m[0], log.count(m[0]), m[1]))
+        elif m not in log:
             errs.append("missing in output: %r" % m)
     for m in mustnot:
         if m in log:
@@ -205,25 +249,35 @@ def check(name, log, facts, expect, must, mustnot):
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("-j", type=int, default=os.cpu_count())
     ap.add_argument("-t", "--timeout", type=int, default=300)
+    ap.add_argument("--env-out", metavar="DIR", help="directory with <variant>/u-boot-initial-env")
     ap.add_argument("names", nargs="*")
     args = ap.parse_args()
+    if args.env_out:
+        for v in ENV:
+            ENV[v] = os.path.join(os.path.abspath(args.env_out), v, "u-boot-initial-env")
+    I.require(os.path.join(WORK, "facts.json"), SANDBOX, SANDBOX_DTB, *ENV.values())
     with open(os.path.join(WORK, "facts.json")) as f:
         facts = json.load(f)
-    for p in [SANDBOX, SANDBOX_DTB] + list(ENV.values()):
-        if not os.path.exists(p):
-            sys.exit("run.py: missing %s (run ../../build.sh ctnand ctnand-bc sandbox)" % p)
     names = args.names or list(SCENARIOS)
+    unknown = [n for n in names if n not in SCENARIOS]
+    if unknown:
+        sys.exit("run.py: unknown scenario: %s" % ", ".join(unknown))
     fails = 0
+    results = {}
     with concurrent.futures.ThreadPoolExecutor(args.j) as ex:
-        for name, booted, errs in ex.map(lambda n: run_one(n, facts, args.timeout), names):
+        for name, booted, errs, reads, attaches in ex.map(lambda n: run_one(n, facts, args.timeout), names):
             status = "PASS" if not errs else "FAIL"
             fails += bool(errs)
-            print("%s  %-30s boot=%s" % (status, name, booted or "-"))
+            results[name] = {"pass": not errs, "boot": booted, "page_reads": reads, "ubi_attaches": attaches}
+            print("%s  %-34s boot=%-7s page reads=%-6s UBI attaches=%d" %
+                  (status, name, booted or "-", "-" if reads is None else reads, attaches))
             for e in errs:
                 print("        " + e)
+    with open(os.path.join(WORK, "sandbox-results.json"), "w") as f:
+        json.dump(results, f, indent=1, sort_keys=True)
     print("%d/%d scenarios passed; logs in %s" % (len(names) - fails, len(names),
                                                  os.path.join(WORK, "runs")))
     return 1 if fails else 0

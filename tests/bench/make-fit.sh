@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
 # FIT image in the slot format that U-Boot's ctnand_slot_boot expects, for
 # bench test T6 (from RAM over FEL) and as the reference for ctnand-slot-sync:
 # kernel (zImage, load/entry 0x42000000), ramdisk, DTB with ctnand.dtbo merged
@@ -7,7 +9,7 @@
 #
 # usage: make-fit.sh VMLINUZ INITRD DTB DTBO "BOOTARGS" OUT.itb [MKIMAGE]
 set -euo pipefail
-[ $# -ge 6 ] || { sed -n 2,10p "$0"; exit 2; }
+[ $# -ge 6 ] || { sed -n 3,10p "$0"; exit 2; }
 vmlinuz=$1 initrd=$2 dtb=$3 dtbo=$4 bootargs=$5 out=$6 mkimage=${7:-mkimage}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

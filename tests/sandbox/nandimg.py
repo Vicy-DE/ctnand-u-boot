@@ -1,4 +1,5 @@
-"""Images for the ctsim sandbox NAND emulator (patches/test/T1).
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Images for the ctsim sandbox NAND emulator (patches/sandbox/).
 
 The emulator reads the data area of page n at byte n * PAGE of a host file,
 stored inverted (byte ^ 0xff) so that holes of a sparse file read as erased.
@@ -20,7 +21,7 @@ _INV = bytes(range(256))[::-1]   # x -> 0xff - x == x ^ 0xff
 
 
 def load_layout(path):
-    """Block ranges from ../dt/layout.json (the layout source of truth)."""
+    """Block ranges from layout.json of ctnand-dt (the layout source of truth)."""
     with open(path) as f:
         lay = json.load(f)
     parts = {p["name"]: (p["first_block"], p["last_block"]) for p in lay["partitions"]}

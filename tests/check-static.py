@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Static checks of the build outputs in out/ (no hardware, no emulation).
 
-  layout    CONFIG_MTDPARTS_DEFAULT against ../dt/layout.json and the
+  layout    CONFIG_MTDPARTS_DEFAULT against layout.json (ctnand-dt) and the
             numbers of design 02b (UBI at blocks 188-4091); every partition
             read-only; the bad-block table blocks not covered
   config    read-only BBT, no stored environment, no fastmap, SPL settings,
@@ -11,8 +12,10 @@
             step, no command that writes to the flash
   dtb       NAND node of U-Boot's own DTB
   images    image headers, CRCs and size limits
-  patches   authorship, no AI attribution, no nand_block_checkbad() change,
-            MANIFEST hashes match the patch files
+  patches   every patch in exactly one series, authorship, no AI
+            attribution, no nand_block_checkbad() change, SPDX tag in every
+            file a patch adds, MANIFEST hashes match the patch files
+  license   LICENSE present, SPDX tag in every script of this repository
 
 Usage: check-static.py [variant...]    (default: every ARM variant in out/)
 """
@@ -26,10 +29,7 @@ import subprocess
 import sys
 import zlib
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-UB = os.path.dirname(HERE)
-OUT = os.path.join(UB, "out")
-LAYOUT = os.path.join(os.path.dirname(UB), "dt/layout.json")
+from inputs import LAYOUT_JSON as LAYOUT, OUT, UB, require
 BLOCK = 0x200000
 CHIP = 4096 * BLOCK
 PRODUCTION = ("ctnand", "ctnand-rr", "ctnand-bc")
@@ -245,13 +245,24 @@ def check_env(v, env, dup, cfg):
     ram = int(env.get("ramdisk_addr_r", "0"), 16)
     check(fit >= ram + (64 << 20) and fit + (48 << 20) <= 0x40000000 + (1 << 30),
           "%s: FIT buffer (48 MiB) clear of kernel/ramdisk, inside 1 GiB" % v, hex(fit))
-    check("setenv boot_targets mmc0 scsi0 usb0 pxe dhcp" in env.get("ctnand_rescue", ""),
+    check(re.search(r"setenv boot_targets mmc0 scsi0 usb0 pxe dhcp;\s*run distro_bootcmd$",
+                    env.get("ctnand_rescue", "")),
           "%s: rescue: SD, SATA, USB, PXE, DHCP" % v)
     bad = sorted(k for k, x in env.items() if WRITES.search(x))
     check(not bad, "%s: no default-environment script writes to flash or storage" % v, bad)
     if v == "ctnand-bc":
         alt = [s.strip() for s in env.get("altbootcmd", "").split(";")]
-        check(len(alt) > 2 and alt[1] == "run ctnand_slots", "%s: altbootcmd tries the slots first" % v, alt[:3])
+        check(alt[1:] == ["run ctnand_slots", "setenv boot_targets fel ubifs0alt", "run distro_bootcmd",
+                          "run ctnand_rescue"],
+              "%s: altbootcmd = slots; FEL script and filesystem; rescue" % v, alt)
+        fs = env.get("bootcmd_ubifs0alt", "")
+        m = re.match(r"if ubi part (\S+) && ubifsmount ubi0:(\S+); then (.*) ubifsumount; fi$", fs)
+        check(m and m.group(1) in names and m.group(2) == "rootfs",
+              "%s: altbootcmd attaches and mounts 'rootfs' once" % v)
+        confs = re.findall(r"setenv boot_syslinux_conf (\S+); run scan_dev_for_boot;", fs)
+        check(confs == ["extlinux/extlinux-prev.conf", "extlinux/extlinux.conf"] and
+              fs.count("ubi part") == 1 and fs.count("ubifsmount") == 1,
+              "%s: altbootcmd scans extlinux-prev.conf, then extlinux.conf, on one mount" % v, confs)
         check(env.get("bootlimit") == "3", "%s: bootlimit=3" % v)
 
 
@@ -320,11 +331,20 @@ AI = re.compile(r"c[l]aude|a[n]thropic|co-a[u]thored-by|g[e]nerated with|\bAI\b|
 def check_patches():
     pdir = os.path.join(UB, "patches")
     files = sorted(glob.glob(os.path.join(pdir, "**/*.patch"), recursive=True))
-    series = [l.strip() for l in open(os.path.join(pdir, "series")) if l.strip() and not l.startswith("#")]
-    check(all(os.path.exists(os.path.join(pdir, s)) for s in series), "patches: series entries exist")
+    listed = []
+    for sf in sorted(glob.glob(os.path.join(pdir, "**/series"), recursive=True)):
+        for line in open(sf):
+            name = line.split("#")[0].strip()
+            if name:
+                listed.append(os.path.join(os.path.dirname(sf), name))
+    check(sorted(listed) == files, "patches: every patch file is in exactly one series, every entry exists",
+          sorted(set(listed) ^ set(files)))
     for f in files:
         t = open(f).read()
         rel = os.path.relpath(f, pdir)
+        new = re.findall(r"^--- /dev/null\n\+\+\+ b/(\S+)\n@@ [^\n]*\n((?:\+[^\n]*\n){1,3})", t, re.M)
+        nospdx = [name for name, head in new if "SPDX-License-Identifier: GPL-2.0+" not in head]
+        check(not nospdx, "patches: %s: files it adds carry SPDX GPL-2.0+" % rel, nospdx)
         authors = re.findall(r"^From: (.*)$", t, re.M)
         check(authors == ["Vicy-DE <maier_victor@web.de>"], "patches: %s author Vicy-DE" % rel, authors)
         check(not AI.search(t), "patches: %s has no AI attribution" % rel, AI.search(t) and AI.search(t).group(0))
@@ -332,13 +352,26 @@ def check_patches():
         check("nand_block_checkbad" not in diff, "patches: %s does not change nand_block_checkbad()" % rel)
     for man in glob.glob(os.path.join(OUT, "*/MANIFEST")):
         for sha, name in re.findall(r"^patch\s+(\w+)\s+(\S+)$", open(man).read(), re.M):
-            cur = [f for f in files if os.path.basename(f) == name]
+            cur = [f for f in files if os.path.relpath(f, pdir) == name]
             if cur:
                 h = subprocess.run(["sha256sum", cur[0]], capture_output=True, text=True).stdout.split()[0]
                 check(h == sha, "manifest: %s matches %s" % (os.path.relpath(man, OUT), name))
 
 
+# ---- license ----------------------------------------------------------------
+def check_license():
+    lic = os.path.join(UB, "LICENSE")
+    check(os.path.exists(lic) and "GNU GENERAL PUBLIC LICENSE" in open(lic).read(2000) and
+          "Version 2, June 1991" in open(lic).read(2000), "license: LICENSE is the GPL version 2")
+    tracked = subprocess.run(["git", "-C", UB, "ls-files"], capture_output=True, text=True).stdout.split()
+    scripts = [f for f in tracked if f.endswith((".sh", ".py")) or f in ("Makefile", "tests/linux-ubifs/init")]
+    for f in scripts:
+        head = "".join(open(os.path.join(UB, f)).readlines()[:3])
+        check("SPDX-License-Identifier: GPL-2.0-or-later" in head, "license: %s has the SPDX tag" % f)
+
+
 def main():
+    require(LAYOUT)
     variants = sys.argv[1:] or sorted(os.path.basename(os.path.dirname(p)) for p in
                                       glob.glob(os.path.join(OUT, "*/.config")))
     for v in variants:
@@ -356,6 +389,7 @@ def main():
             check_images(v, d, cfg)
     check_sandbox_parity()
     check_patches()
+    check_license()
     fails = [r for r in results if not r[0]]
     for ok, what, detail in results:
         if not ok or os.environ.get("VERBOSE"):

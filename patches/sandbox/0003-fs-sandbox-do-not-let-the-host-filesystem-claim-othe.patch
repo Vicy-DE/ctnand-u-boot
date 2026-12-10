@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 22:54:26 +0100
+Subject: [PATCH 3/5] fs: sandbox: do not let the host filesystem claim other
+ interfaces
+
+The sandbox host filesystem accepts a missing block device and its
+probe always succeeds, so fs_set_blk_dev() selects it for every
+interface without a block device. "test -e ubi ..." and "load ubi ..."
+then look for the file on the host instead of in the mounted UBIFS.
+
+Only let it match the "hostfs" interface.
+---
+ fs/fs.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/fs/fs.c b/fs/fs.c
+index 8324b4a22f20661a71de9a34451076659353e170..d0b5e7427671a80dc54de78d0fa6f80f53e988c3 100644
+--- a/fs/fs.c
++++ b/fs/fs.c
+@@ -450,6 +450,11 @@ int fs_set_blk_dev(const char *ifname, const char *dev_part_str, int fstype)
+ 		if (!fs_dev_desc && !info->null_dev_desc_ok)
+ 			continue;
+ 
++		/* the host filesystem must not claim "ubi" (no block device either) */
++		if (IS_ENABLED(CONFIG_SANDBOX) && info->fstype == FS_TYPE_SANDBOX &&
++		    strcmp(ifname, "hostfs"))
++			continue;
++
+ 		if (!info->probe(fs_dev_desc, &fs_partition)) {
+ 			fs_type = info->fstype;
+ 			fs_dev_part = part;

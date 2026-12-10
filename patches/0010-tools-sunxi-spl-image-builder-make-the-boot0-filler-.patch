@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vicy-DE <maier_victor@web.de>
 Date: Thu, 10 Dec 2026 23:34:51 +0100
-Subject: [PATCH] tools: sunxi-spl-image-builder: reproducible filler (ctnand
- P13)
+Subject: [PATCH 10/10] tools: sunxi-spl-image-builder: make the boot0 filler
+ reproducible
 
 In boot0 mode the builder fills the unused part of every page from
 /dev/urandom, so each build of sunxi-spl-with-ecc.bin differs although
@@ -17,7 +17,7 @@ MLC pages); without SOURCE_DATE_EPOCH nothing changes.
  1 file changed, 31 insertions(+), 2 deletions(-)
 
 diff --git a/tools/sunxi-spl-image-builder.c b/tools/sunxi-spl-image-builder.c
-index a367f117..200b6072 100644
+index a367f117740386c3d37028ad93f2b725caa9420a..200b607287c0d49e290e823634d633af013dc744 100644
 --- a/tools/sunxi-spl-image-builder.c
 +++ b/tools/sunxi-spl-image-builder.c
 @@ -110,6 +110,31 @@ static void scramble(const struct image_info *info,

@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Thu, 10 Dec 2026 22:45:25 +0100
+Subject: [PATCH 3/3] sunxi: ctnand: add altbootcmd for the boot counter
+
+With CONFIG_BOOTCOUNT_LIMIT, altbootcmd runs instead of bootcmd after
+more than CONFIG_BOOTCOUNT_BOOTLIMIT starts without a completed boot.
+It tries, in this order:
+
+ 1. the FIT slots, which hold the last kernels that completed a boot
+    and do not depend on UBI or UBIFS; this also covers a U-Boot that
+    crashes or hangs while reading a damaged filesystem;
+ 2. the previous kernel from /boot/extlinux/extlinux-prev.conf;
+ 3. the normal /boot/extlinux/extlinux.conf;
+ 4. removable media and network.
+
+Steps 2 and 3 share one UBI attach and one UBIFS mount. Attaching the
+3904-block partition is the most expensive step of a boot, and running
+the normal filesystem step twice with two file names would attach and
+mount twice.
+---
+ board/sunxi/ctnand.env | 36 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 36 insertions(+)
+
+diff --git a/board/sunxi/ctnand.env b/board/sunxi/ctnand.env
+index 5a0ad9cc59348fbfda763a71d30b971c2353a035..9635ab38702ccfddf5cc9497e685e8f59b5a38e0 100644
+--- a/board/sunxi/ctnand.env
++++ b/board/sunxi/ctnand.env
+@@ -71,3 +71,39 @@ ctnand_rescue=
+ 	echo ctnand: trying removable media and network;
+ 	setenv boot_targets mmc0 scsi0 usb0 pxe dhcp;
+ 	run distro_bootcmd
++
++#ifdef CONFIG_BOOTCOUNT_LIMIT
++/*
++ * Run instead of bootcmd after more than CONFIG_BOOTCOUNT_BOOTLIMIT starts
++ * without a completed boot (the booted system resets the counter). The
++ * FIT slots hold the last kernels that completed a boot and do not depend
++ * on UBI or UBIFS, so they come first: this also covers a U-Boot that
++ * crashes or hangs while reading a damaged UBIFS. Then the previous
++ * kernel from extlinux-prev.conf, then the normal extlinux.conf, then
++ * the rescue media.
++ */
++altbootcmd=
++	echo ctnand: boot limit reached, trying the FIT slots first;
++	run ctnand_slots;
++	setenv boot_targets fel ubifs0alt;
++	run distro_bootcmd;
++	run ctnand_rescue
++
++/*
++ * The distro ubifs_boot script with two configuration files. UBI is
++ * attached and UBIFS mounted once for both: the attach is the most
++ * expensive step of a boot.
++ */
++bootcmd_ubifs0alt=
++	if ubi part rootfs && ubifsmount ubi0:rootfs; then
++		devtype=ubi;
++		devnum=ubi0;
++		bootfstype=ubifs;
++		distro_bootpart=rootfs;
++		setenv boot_syslinux_conf extlinux/extlinux-prev.conf;
++		run scan_dev_for_boot;
++		setenv boot_syslinux_conf extlinux/extlinux.conf;
++		run scan_dev_for_boot;
++		ubifsumount;
++	fi
++#endif
