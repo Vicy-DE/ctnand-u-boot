@@ -63,7 +63,7 @@ fetch_one() { # sha256 file url...
 	mkdir -p "$(dirname "$file")"
 	for url; do
 		log "download $url"
-		if curl -fsSL --connect-timeout 20 --retry 2 -o "$file.part" "$url" &&
+		if curl -fsSL --connect-timeout 15 --retry 1 -o "$file.part" "$url" &&
 		   sha_ok "$file.part" "$sha"; then
 			mv "$file.part" "$file"
 			log "ok       ${file#"$DL"/}"

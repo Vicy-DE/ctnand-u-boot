@@ -45,6 +45,7 @@ for a; do
 done
 
 rc=0
+skipped=0
 summary=()
 # step NAME COMMAND...: run it, record PASS, FAIL or SKIP (exit status 77)
 step() {
@@ -55,7 +56,7 @@ step() {
 	"$@"
 	case $? in
 	0) status=PASS ;;
-	77) status=SKIP; [ "$STRICT" = 0 ] || rc=1 ;;
+	77) status=SKIP; skipped=$((skipped + 1)); [ "$STRICT" = 0 ] || rc=1 ;;
 	*) status=FAIL; rc=1 ;;
 	esac
 	summary+=("$(printf '%-4s  %-13s %4d s' "$status" "$name" $((SECONDS - t0)))")
@@ -90,11 +91,14 @@ if [ "$QEMU" = 1 ]; then
 	step linux-ubifs python3 tests/linux-ubifs/linux_ubifs.py
 else
 	summary+=("SKIP  linux-ubifs   (--no-qemu)")
+	skipped=$((skipped + 1))
 	[ "$STRICT" = 0 ] || rc=1
 fi
 
 echo
 echo "==== summary ($((SECONDS - start)) s)"
 printf '%s\n' "${summary[@]}"
-if [ "$rc" = 0 ]; then echo "run-all: ALL PASSED"; else echo "run-all: FAILURES (see above)"; fi
+if [ "$rc" != 0 ]; then echo "run-all: FAILURES (see above)"
+elif [ "$skipped" = 0 ]; then echo "run-all: ALL PASSED"
+else echo "run-all: ALL PASSED, $skipped SKIPPED (see above)"; fi
 exit "$rc"

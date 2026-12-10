@@ -241,7 +241,6 @@ def check_env(v, env, dup, cfg):
           "%s: slot = read header page, size from FDT header, read with skip-bad, bootm" % v)
     check(env.get("verify", "yes") != "no", "%s: FIT hashes verified (verify not 'no')" % v)
     fit = int(env.get("ctnand_fit_addr", "0"), 16)
-    kern = int(env.get("kernel_addr_r", "0"), 16)
     ram = int(env.get("ramdisk_addr_r", "0"), 16)
     check(fit >= ram + (64 << 20) and fit + (48 << 20) <= 0x40000000 + (1 << 30),
           "%s: FIT buffer (48 MiB) clear of kernel/ramdisk, inside 1 GiB" % v, hex(fit))

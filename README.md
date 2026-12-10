@@ -27,7 +27,7 @@ can show is listed under [Hardware-only](#hardware-only); the plan for it is
 ## Quick start
 
 ```
-make fetch     # pinned inputs into dl/ (about 80 MB, sha256-checked)
+make fetch     # pinned inputs into dl/ (about 75 MB, sha256-checked)
 make build     # the four board variants into out/<variant>/ (about 1 min)
 make test      # all variants + every off-hardware test (about 2 min)
 ```
@@ -83,6 +83,11 @@ Applied after the base series, depending on the variant:
 | P9 | `patches/bootcount/` (3 patches) | optional boot counter in the AXP209 data buffer and `altbootcmd`; fixes the `pmic_bus.h` header guard first | build; `altbootcmd` in the sandbox; **register behaviour on hardware** |
 | P5 | `patches/spl-test/` (1 patch) | TEST ONLY: an SPL that loads U-Boot from NAND when started over FEL | build only; **hardware** |
 | T1 | `patches/sandbox/` (5 patches) | TEST ONLY: three sandbox fixes, a NAND emulator with the chip's geometry, and a boot report | it is the test vehicle |
+
+The gaps in the IDs: P5, P6 and P9 are the stacks above, and P7 (an SLC
+mode) was dropped by the design. An older boot chain for this board patched
+`nand_block_checkbad()` to ignore bad-block markers; P4 replaces that, and
+`check-static.py` verifies that no patch touches the function.
 
 The backports name their upstream commits. `tests/check-patches.sh` runs
 U-Boot's `checkpatch.pl` (strict, U-Boot rules) on all 19 patches: no errors,
@@ -286,6 +291,10 @@ fixed identity and date. `tests/check-reproducible.sh` builds `ctnand` a
 second time in another directory and requires identical outputs and an
 identical `MANIFEST`. The compiler is recorded in `MANIFEST` but not pinned:
 another compiler gives other bytes.
+
+This holds for the four board variants. The `sandbox` test binary is not
+reproducible across directories, because its link-time optimisation records
+the build directory in the debug information, and `pristine` has no P13.
 
 ## Tests
 
