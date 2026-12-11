@@ -8,14 +8,17 @@
 #
 # Sources: the U-Boot release tarball (ftp.denx.de; sources.openwrt.org
 # mirrors the same file), the public repositories ctnand-readretry and
-# ctnand-dt at fixed commits, and Debian 13 "trixie" packages (deb.debian.org;
-# snapshot.debian.org keeps them after the pool has moved on).
+# ctnand-dt at fixed commits, Debian 13 "trixie" packages (deb.debian.org;
+# snapshot.debian.org keeps them after the pool has moved on), and for
+# tests/equivalence/format the driver sources it runs: Linux v6.12 (single
+# files; git.kernel.org serves the same tag) and the Allwinner BSP NAND
+# driver from the public sunxi-nand-bsp-port repository.
 
 # U-Boot v2023.01
 build 69423bad380f89a0916636e89e6dcbd2e4512d584308d922d1039d1e4331950f u-boot-2023.01.tar.bz2 https://ftp.denx.de/pub/u-boot/u-boot-2023.01.tar.bz2 https://sources.openwrt.org/u-boot-2023.01.tar.bz2
 
-# P6, Hynix read-retry: github.com/Vicy-DE/ctnand-readretry, commit 7524b43be912
-build 3651f3f4b6f0ef8ba042aad6d9df60ba192a4aa42c9f6dbfda1d7fb6174c7e26 ctnand-readretry/P6-hynix-h27ucg8t2atr-read-retry.patch https://raw.githubusercontent.com/Vicy-DE/ctnand-readretry/7524b43be91224b00807782f0bcfafbc14ec1449/uboot/P6-hynix-h27ucg8t2atr-read-retry.patch
+# P6, Hynix read-retry: github.com/Vicy-DE/ctnand-readretry, commit ea84fc16b7e2
+build 51c3c8d68fdced7f1b9c7af10085da4ab2c513501fb56952cb272d8040e78669 ctnand-readretry/P6-hynix-h27ucg8t2atr-read-retry.patch https://raw.githubusercontent.com/Vicy-DE/ctnand-readretry/ea84fc16b7e2f3cacf3101d7c2b9c6881e45c1e2/uboot/P6-hynix-h27ucg8t2atr-read-retry.patch
 
 # Flash layout and DT overlay: github.com/Vicy-DE/ctnand-dt, commit 8d6e0403245d
 build 60ec265d420e9ae8ee8f54b1f63f43cddcbe6ae0e6f44f49b580f66a21c8fdfd ctnand-dt/generated/uboot-mtdparts.config https://raw.githubusercontent.com/Vicy-DE/ctnand-dt/8d6e0403245deec67fd2c91503bce5c5629814fe/generated/uboot-mtdparts.config
@@ -27,3 +30,28 @@ test 43762bbcb28e978c5958e583c6f45322a724b1ec5b20e17315d36043c4bb9a38 ctnand-dt/
 test ba7f30e021f7ca3c37a73e9208e749ddd90dc80497cecc17877720b5910a08fa debian/linux-image-6.12.121+deb13-armmp_6.12.121-1_armhf.deb https://deb.debian.org/debian-security/pool/updates/main/l/linux/linux-image-6.12.121+deb13-armmp_6.12.121-1_armhf.deb https://snapshot.debian.org/file/87cafd982346b7ac57072c13d394222c07113a0b
 test 4e04edebf19ac1531e8e5649baed2c555d6722896cabbefa3b7a98757cde63f8 debian/mtd-utils_2.3.0-1_amd64.deb https://deb.debian.org/debian/pool/main/m/mtd-utils/mtd-utils_2.3.0-1_amd64.deb https://snapshot.debian.org/file/4cbb43d44b7a5c5fb2fd5590a01ecaab0c4e4a1e
 test b6f9307cfec834d7dc69b6779181ba2487c709bae2be24ac4db9fee476a95acd debian/libiniparser4_4.2.6-1_amd64.deb https://deb.debian.org/debian/pool/main/i/iniparser/libiniparser4_4.2.6-1_amd64.deb https://snapshot.debian.org/file/3c40ed4fea3b71f3934d2c996ae911073ec1a324
+
+# Linux v6.12: the sunxi NAND driver and what tests/equivalence/format reads
+# beside it
+test 42629c708b667ddb4c1c2a0e7f0ea5b4ca550a92824827ec19acdcfbebeeec73 linux-6.12/arch/arm/boot/dts/allwinner/sun7i-a20.dtsi https://raw.githubusercontent.com/torvalds/linux/v6.12/arch/arm/boot/dts/allwinner/sun7i-a20.dtsi https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/plain/arch/arm/boot/dts/allwinner/sun7i-a20.dtsi?h=v6.12
+test 2ec8f76f015f98a35ba3bc6136877a5b2c1cca9e562e72bfabc53a27246eb221 linux-6.12/drivers/mtd/nand/raw/nand_base.c https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/mtd/nand/raw/nand_base.c https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/plain/drivers/mtd/nand/raw/nand_base.c?h=v6.12
+test 87d3e08c4331b9439a5f646e44782e7f2188e14c99e691912049f7628a2638e1 linux-6.12/drivers/mtd/nand/raw/nand_bbt.c https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/mtd/nand/raw/nand_bbt.c https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/plain/drivers/mtd/nand/raw/nand_bbt.c?h=v6.12
+test ca528e7c1397f12323aa50b819ffbcb9c4fb256377605ba6618bfd53b0c447c7 linux-6.12/drivers/mtd/nand/raw/nand_ids.c https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/mtd/nand/raw/nand_ids.c https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/plain/drivers/mtd/nand/raw/nand_ids.c?h=v6.12
+test e7e4b81feec0b62c0046b305466b04b9403255160979e9eba6830ff96c69c0c2 linux-6.12/drivers/mtd/nand/raw/sunxi_nand.c https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/mtd/nand/raw/sunxi_nand.c https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/plain/drivers/mtd/nand/raw/sunxi_nand.c?h=v6.12
+test 3c6542a99d2d33e5075747bbd6dab23f9747bc99619ff615924ce30bebad6d14 linux-6.12/include/linux/mtd/nand.h https://raw.githubusercontent.com/torvalds/linux/v6.12/include/linux/mtd/nand.h https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/plain/include/linux/mtd/nand.h?h=v6.12
+test 2ee38bcd986104c50a82b0133a412180b8b722e73ee6e30c792ae3f88cf060fb linux-6.12/include/linux/mtd/rawnand.h https://raw.githubusercontent.com/torvalds/linux/v6.12/include/linux/mtd/rawnand.h https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/plain/include/linux/mtd/rawnand.h?h=v6.12
+
+# Allwinner BSP NAND driver (GPL-2.0), the stack that wrote the proven boot
+# chain: github.com/Vicy-DE/sunxi-nand-bsp-port, commit 3d1606772ada
+test 8112bbe9f5dae8a754353f75b094e809c958a29364a418857b39631bff89d7be sunxi-nand-v12/lib/osal/nand_osal.h https://raw.githubusercontent.com/Vicy-DE/sunxi-nand-bsp-port/3d1606772adab6cfde3b5c74b97e57d87b580a7b/drivers/sunxi-nand-v12/lib/osal/nand_osal.h
+test eae50656f5929b7d44219c3ab918627ee6f7d1baad740fd4489fa8b053f373cc sunxi-nand-v12/lib/src/include/nand_drv_cfg.h https://raw.githubusercontent.com/Vicy-DE/sunxi-nand-bsp-port/3d1606772adab6cfde3b5c74b97e57d87b580a7b/drivers/sunxi-nand-v12/lib/src/include/nand_drv_cfg.h
+test 3796611fb564081ecac37cb09258aa4eea42361be4bdf314b738741e4337efe7 sunxi-nand-v12/lib/src/include/nand_physic.h https://raw.githubusercontent.com/Vicy-DE/sunxi-nand-bsp-port/3d1606772adab6cfde3b5c74b97e57d87b580a7b/drivers/sunxi-nand-v12/lib/src/include/nand_physic.h
+test b59dc70c17c49ad00930fd451675745fbf790d06095f4cbe24b7024387a46a06 sunxi-nand-v12/lib/src/include/nand_simple.h https://raw.githubusercontent.com/Vicy-DE/sunxi-nand-bsp-port/3d1606772adab6cfde3b5c74b97e57d87b580a7b/drivers/sunxi-nand-v12/lib/src/include/nand_simple.h
+test a247506c45c2f175e70f551f8cd6b3d00ceb11cc38c213e374540c547ccd2b9d sunxi-nand-v12/lib/src/include/nand_type.h https://raw.githubusercontent.com/Vicy-DE/sunxi-nand-bsp-port/3d1606772adab6cfde3b5c74b97e57d87b580a7b/drivers/sunxi-nand-v12/lib/src/include/nand_type.h
+test fd1b2702a13666f127674e21d5ad71f057a8e2ace132a566440a48affe1b62ec sunxi-nand-v12/lib/src/include/nfc.h https://raw.githubusercontent.com/Vicy-DE/sunxi-nand-bsp-port/3d1606772adab6cfde3b5c74b97e57d87b580a7b/drivers/sunxi-nand-v12/lib/src/include/nfc.h
+test a1c01ca3599a7186ef597bb031320e5f9b12b48b2e51580dcd4acf6102c61a05 sunxi-nand-v12/lib/src/nfc/nfc_r.c https://raw.githubusercontent.com/Vicy-DE/sunxi-nand-bsp-port/3d1606772adab6cfde3b5c74b97e57d87b580a7b/drivers/sunxi-nand-v12/lib/src/nfc/nfc_r.c
+test 0f0d50149dd22e36da177627aff984d1a82e9d10ea8331b7032c494395e8ac1c sunxi-nand-v12/lib/src/nfc/nfc_w.c https://raw.githubusercontent.com/Vicy-DE/sunxi-nand-bsp-port/3d1606772adab6cfde3b5c74b97e57d87b580a7b/drivers/sunxi-nand-v12/lib/src/nfc/nfc_w.c
+test fffc97c30873ae8ddcd29f294ce8b0e0e3f830bc18d86c144506def49782f282 sunxi-nand-v12/lib/src/physic/nand_phy.c https://raw.githubusercontent.com/Vicy-DE/sunxi-nand-bsp-port/3d1606772adab6cfde3b5c74b97e57d87b580a7b/drivers/sunxi-nand-v12/lib/src/physic/nand_phy.c
+test 0bf42935785c72e2d48b8c05897949093c935c88a6c96d0dcc2e9f8f8454fce2 sunxi-nand-v12/lib/src/physic/nand_simple_r.c https://raw.githubusercontent.com/Vicy-DE/sunxi-nand-bsp-port/3d1606772adab6cfde3b5c74b97e57d87b580a7b/drivers/sunxi-nand-v12/lib/src/physic/nand_simple_r.c
+test 4120571296c3093a30fb85ff781cdc6a951c9da95cf40d08074a1be7b3fc8682 sunxi-nand-v12/lib/src/physic/nand_simple_w.c https://raw.githubusercontent.com/Vicy-DE/sunxi-nand-bsp-port/3d1606772adab6cfde3b5c74b97e57d87b580a7b/drivers/sunxi-nand-v12/lib/src/physic/nand_simple_w.c
+test 8c922fe3e09d83c1060db730e2e239b2b7c3e0cb6ba2ffc2a184ec730e5759fe sunxi-nand-v12/lib/src/scan/nand_id.c https://raw.githubusercontent.com/Vicy-DE/sunxi-nand-bsp-port/3d1606772adab6cfde3b5c74b97e57d87b580a7b/drivers/sunxi-nand-v12/lib/src/scan/nand_id.c
