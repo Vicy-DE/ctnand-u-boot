@@ -435,10 +435,13 @@ def compare_object(ea, sa, eb, sb):
         wa = ba[o:o + 4] if o < sa.size else b''
         wb = bb[o:o + 4] if o < sb.size else b''
         if wa != wb:
-            ka = ea.ref_key(struct.unpack('<I', wa)[0]) if len(wa) == 4 else None
-            kb = eb.ref_key(struct.unpack('<I', wb)[0]) if len(wb) == 4 else None
-            lines.append('+%04x proven %-10s %-30s new %-10s %s' % (
-                o, wa.hex(), ka or '', wb.hex(), kb or ''))
+            def show(elf, w):
+                if len(w) != 4:
+                    return w.hex() or '-'
+                v, = struct.unpack('<I', w)
+                k = elf.ref_key(v)
+                return '0x%08x (%d)%s' % (v, v, ' [as address: %s]' % k[1] if k else '')
+            lines.append('+%04x proven %s, new %s' % (o, show(ea, wa), show(eb, wb)))
     if sa.size != sb.size:
         lines.insert(0, 'size %d -> %d' % (sa.size, sb.size))
     return 'CODE', [], '\n'.join(lines[:60])

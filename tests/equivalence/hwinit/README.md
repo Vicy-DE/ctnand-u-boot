@@ -34,6 +34,7 @@ of them touches DRAM, clock, PMIC, UART or pinmux initialisation.
 | P1 | which files are the proven ones | PASS |
 | P2 | the proven tree's .config reproduces the proven ELFs | PASS |
 | P3 | the analysed ctnand ELFs are those of `out/ctnand` | PASS |
+| T1 | the comparison does flag a real hardware-init change | PASS: a ctnand SPL rebuilt with `DRAM_CLK` 480 and `AXP_DCDC2_VOLT` 1425 shows exactly `dram_para` and `sunxi_board_init` as CODE |
 | C1 | `.config`, all 1775 options | EXPECTED-DIFF: 45 differ, all expected; 394 hardware options, 4 differ (3 SPL loader options from P2, `NAND_BBT_READONLY` from P4) |
 | C2 | board-header `#define`s (UART clock/ports, SDRAM base, init RAM) | PASS |
 | D1 | control DTB, 202 nodes | EXPECTED-DIFF: 3 properties of `nand@0` (P1) |
@@ -123,6 +124,15 @@ The normalisation does the following:
 Register constants (for example CCU 0x01c20000) are not addresses inside
 the image, so they must match exactly. A difference in any DRAM timing,
 PLL factor, PMIC voltage or pin function therefore shows up as CODE.
+
+**T1 sensitivity.** `run.sh` copies the kept ctnand build tree and changes
+two hardware options (`DRAM_CLK` 432 → 480, `AXP_DCDC2_VOLT` 1400 → 1425).
+It then rebuilds the SPL, and T1 requires the comparison to flag exactly
+the two places that hold these values. One is the `dram_para` table; the
+other is the `movw r0, #1425` immediate before `axp_set_dcdc2` in
+`sunxi_board_init`. All other symbols must stay IDENTICAL/RELOC. The check
+thus shows that the normalisation hides addresses but not hardware
+constants.
 
 **M2 stack (`stackdepth.py`).** Until `board_init_f` returns, the SPL runs
 on an SRAM stack that starts at `CONFIG_SPL_STACK` minus the malloc_f and

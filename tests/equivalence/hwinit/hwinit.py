@@ -1005,7 +1005,7 @@ def main():
     rep.detail('REPORT.md', '\n'.join(out))
     rep.detail('summary.txt', '\n'.join('%-4s %-16s %s' % (i.ident, i.status, i.title) for i in rep.items) +
                '\nOVERALL %s' % worst)
-    print(open(os.path.join(a.report, 'summary.txt')).read(), end='')
+    print(''.join(l for l in open(os.path.join(a.report, 'summary.txt')) if not l.startswith('#')), end='')
     return 0 if RANK[worst] <= RANK[EXP] else 1
 
 
