@@ -1,0 +1,76 @@
+[F0.1] PASS: page seed tables: BSP, SPL, U-Boot, Linux, image builder | BSP byte-equal: yes | 5 tables of 128 seeds identical (BSP random_seed[] line 21; SPL random_seed[] line 101; U-Boot sunxi_nfc_randomizer_page_seeds[] line 610; Linux sunxi_nfc_randomizer_page_seeds[] line 521; image builder default_scrambler_seeds[] line 60)
+[F0.2] PASS: OOB scrambler state = step(page seed, 8*step+15) (model rule) | BSP byte-equal: n/a | Linux ecc1024/ecc512 seed tables (sunxi_nand.c:568/549) recomputed from the page seeds; U-Boot ecc1024 table identical
+[F0.3] PASS: model ECC+scrambler+layout vs image builder (normal mode, 40/1024) | BSP byte-equal: n/a | BSP page command on the model vs sunxi-spl-image-builder -c 40/1024 -s (independent C implementation of scrambler, BCH and layout), pages 0-1: data, all user bytes and all parity byte-identical; differ only in raw OOB[0:2] (the builder overwrites them with ff after computing the parity) and the extra OOB (builder scrambles ff into it): [['bbm0-1:2/2', 'extra-oob:48/48'], ['bbm0-1:2/2', 'extra-oob:47/48']]
+[F0.4] PASS: image builder + Makefile.spl args reproduce out/ctnand/sunxi-spl-with-ecc.bin | BSP byte-equal: n/a | args -c 64/1024 -p 0x2000 -o 0x280 -u 1024 -e 0x200000 -s -b (scripts/Makefile.spl:444 with out/ctnand/.config), SOURCE_DATE_EPOCH=1796860800 (build.sh): byte-identical
+[F0.5] PASS: Linux DMA page command vs PIO chunk path: same raw pages | BSP byte-equal: n/a | sunxi_nfc_hw_ecc_write_page_dma() vs sunxi_nfc_hw_ecc_write_page(), pages [0, 1, 127, 128, 255]
+Linux ecc_ctl 0x4019 ecc.bytes 70 bbm flags 0x4000000; U-Boot mode 4 bytes 70 lastpage True
+  param seed               BSP: random_seed[page %% 128] (_cal_random_seed, page in block) | Linux: page_seeds[page %% min(256,128)] (sunxi_nfc_randomizer_state, absolute page) | same: 256 pages/block is a multiple of 128
+  param ECC                BSP: mode 4 = 40 bit, 1024 B (nand_id.c:266 EccMode of H27UCG8T2A) | Linux: mode 4 = 40 bit, 1024 B (ctnand.dtbo nand-ecc-strength 40 / step 1024) | same
+  param layout             BSP: NFC_PAGE_OP, no NFC_SEQ: data i*1024, OOB 8192+i*74 | Linux: page command (DMA) / chunks at oob_off = writesize + i*(bytes+4) | same (non-syndrome)
+  param user data          BSP: oobbuf NULL -> ff ff ff ff in every step (ct_wfile) | Linux: oob_poi = ff; step 0 bytes 0-1 XORed with the BBM scrambler state (sunxi_nfc_hw_ecc_set_prot_oob_bytes) | DIFFERENT: bytes 0-1 of step 0
+  param extra OOB 592-639  BSP: not programmed (ff) | Linux: written scrambled (write_extra_oob, NAND_NEED_SCRAMBLING) | DIFFERENT
+  block 4 page   0 (seed 0x2b75): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:48/48']
+  block 4 page   1 (seed 0x0bd0): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:47/48']
+  block 4 page 127 (seed 0x76db): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:45/48']
+  block 4 page 128 (seed 0x2b75): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:48/48']
+  block 4 page 255 (seed 0x76db): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:45/48']
+  block 6 page   0 (seed 0x2b75): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:48/48']
+  block 6 page   1 (seed 0x0bd0): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:47/48']
+  block 6 page 127 (seed 0x76db): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:45/48']
+  block 6 page 128 (seed 0x2b75): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:48/48']
+  block 6 page 255 (seed 0x76db): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:45/48']
+  block 12 page   0 (seed 0x2b75): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:48/48']
+  block 12 page   1 (seed 0x0bd0): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:47/48']
+  block 12 page 127 (seed 0x76db): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:45/48']
+  block 12 page 128 (seed 0x2b75): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:48/48']
+  block 12 page 255 (seed 0x76db): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:45/48']
+  block 188 page   0 (seed 0x2b75): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:48/48']
+  block 188 page   1 (seed 0x0bd0): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:47/48']
+  block 188 page 127 (seed 0x76db): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:45/48']
+  block 188 page 128 (seed 0x2b75): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:48/48']
+  block 188 page 255 (seed 0x76db): Linux vs BSP differ in ['bbm0-1:2/2', 'parity0:70/70', 'extra-oob:45/48']
+[A] DIFFERENT-BUT-FUNCTIONAL: normal page: BSP PHY_SimpleWrite vs Linux sunxi_nand (40/1024, scrambling) | BSP byte-equal: no | blocks [4, 6, 12, 188] x pages [0, 1, 127, 128, 255]: data area, seeds, ECC mode 4, interleaving, user bytes 2-3 of step 0 and steps 1-7 byte-identical; differences only in ['bbm0-1', 'extra-oob', 'parity0'] (pages affected: {'bbm0-1': 20, 'parity0': 20, 'extra-oob': 20}). Cause: Linux pre-scrambles the BBM so raw OOB[0:2] = ff ff, which changes step-0 parity; Linux also fills OOB 592-639
+  SPL Linux-DMA: copy=0 match=True; copy A: ok (0); copy B: not tried (1)
+  SPL Linux-PIO: copy=0 match=True; copy A: ok (0); copy B: not tried (1)
+[B1] PASS: SPL (sunxi_nand_spl.c + P2) loads Linux-written U-Boot copy A | BSP byte-equal: no (see A) | u-boot.img 799596 B = 98 pages at 0x800000 and 0xC00000, written by Linux DMA and by PIO; autodetect + legacy header CRC + P2 data CRC OK, loaded bytes == u-boot.img
+  SPL BSP-control: copy=0 match=True; copy A: ok (0); copy B: not tried (1)
+[B2] PASS: control: SPL loads BSP-written (wfilen) U-Boot (proven on hardware) | BSP byte-equal: n/a | ct_wfile(normal) model of nfd/nand_blk.c; copy A: ok (0); copy B: not tried (1)
+  SPL full-layout: copy=0 match=True; copy A: ok (0); copy B: not tried (1)
+[B3] PASS: SPL on a full ctnand layout (probe reads hit FIT/bootenv/boot0 blocks) | BSP byte-equal: n/a | copy A: ok (0); copy B: not tried (1)
+[C1] PASS: U-Boot sunxi_nand reads Linux-written pages (UBI, FIT, U-Boot copies) | BSP byte-equal: no (see A) | 20 pages (blocks [4, 6, 12, 188] x pages [0, 1, 127, 128, 255]; random, UBI EC/VID header, all-ff and all-00 data): data identical, 0 ECC errors, OOB bytes 0-3 (BBM + free bytes) read back ff ff ff ff
+[C2] PASS: erased page and Linux BBT page (NO_OOB, block 4095) read by U-Boot | BSP byte-equal: n/a | erased page -> all ff, ret 0; BBT page decoded intact (ret 0); bbt_pattern/mirror_pattern/bbt_*_no_oob_descr identical in both nand_bbt.c: True; both drivers set NAND_BBT_NO_OOB with on-flash BBT; P1 nand-on-flash-bbt=True, overlay=True
+  U-Boot reads BSP page 0: ret 0 data ok True OOB[0:4] 0a53ffff
+  U-Boot reads BSP page 1: ret 0 data ok True OOB[0:4] 0e4affff
+  U-Boot reads BSP page 2: ret 0 data ok True OOB[0:4] 5b9cffff
+[C3] PASS: control: U-Boot reads BSP-written pages (proven on hardware) | BSP byte-equal: n/a | data and ECC fine; the OOB view shows non-ff BBM bytes (descrambled ff XOR BBM state), see E
+[D1] PASS: boot0 parameters: image builder (ctnand args) vs BSP NFC_Write_1K | BSP byte-equal: n/a | seed 0x4a80 (builder brom_scrambler_seeds, line 79) vs 0x4a80 (nand_simple_w.c:175); ECC 64/1024 (.config) vs mode 8 = 64 bit (nfc_w.c:316); 1 KiB per page (-u 1024) vs SECTOR_NUM 1024/1024; sequential layout data|user|parity (builder -b) vs NFC_SEQ=True
+  boot0 pages written per block: BSP [24, 24, 24, 24], image builder [24, 24, 24, 24]; region diffs over 4x24 pages {'filler1140-8191': 96, 'oobfiller8194-8831': 96}
+[D2] DIFFERENT-BUT-FUNCTIONAL: boot0 raw bytes: image builder (raw MTD write) vs BSP _write_signle_page_1K | BSP byte-equal: partly | proven SPL 24576 B (length 24576, checksum 0xb1b4e7c3, computed 0xb1b4e7c3): both write pages 0-23 of each block (BSP [24, 24, 24, 24], builder [24, 24, 24, 24]), pages 24-255 erased in both. Per page bytes 0-1139 (1 KiB data, 4 user bytes ff, 112 parity) and raw OOB[0:2]=ff ff identical; differences only in the bytes the BSP leaves unprogrammed and the builder fills with a pseudo-random filler: {'filler1140-8191': 96, 'oobfiller8194-8831': 96}
+[D3] PASS: BROM-format read-back (BSP boot0 reader) of both, eGON checksum | BSP byte-equal: n/a | PHY_SimpleRead_1K (seed 0x4a80, NFC_SEQ, 64 bit) on all 4 copies of each writer: 24 KiB returned == spl-hwinit-nand-2023.bin, ECC status 0, eGON.BT0 checksum valid; the BROM consumes exactly the bytes shown identical in D2
+[D4] PASS: July builder output (pre-P13, /dev/urandom filler) vs today (P13 filler) | BSP byte-equal: n/a | scratch/uboot-split/spl-hwinit-nand-2023-bootpages.img: bytes 0-1139 and BBM of all 24 pages identical; only the filler differs
+  BBM matrix (writer, block, raw OOB[0:2] page 0, last page, U-Boot nand_block_bad, Linux nand_block_bad):
+    Linux, full block              blk  20  p0 ffff  last ffff  U-Boot 0  Linux 0
+    Linux, u-boot.img (98 pages)   blk   4  p0 ffff  last ffff  U-Boot 0  Linux 0
+    BSP wfilen, full block         blk  30  p0 0a53  last 3243  U-Boot 1  Linux 1
+    BSP wfilen, u-boot.img         blk   6  p0 0a53  last ffff  U-Boot 0  Linux 0
+    BSP wfile0 boot0               blk   0  p0 ffff  last ffff  U-Boot 0  Linux 0
+    image builder boot0, raw       blk   1  p0 ffff  last ffff  U-Boot 0  Linux 0
+    erased                         blk  40  p0 ffff  last ffff  U-Boot 0  Linux 0
+[E1] PASS: Linux-written and image-builder pages never read as bad (U-Boot, Linux) | BSP byte-equal: n/a | U-Boot nand_block_bad (raw OOB byte 0, NAND_BBT_SCANLASTPAGE from nand_hynix.c) and Linux nand_block_bad (ECC read_oob, NAND_BBM_LASTPAGE): full Linux block (0, 0), u-boot.img block (0, 0), builder boot0 (0, 0), erased (0, 0) (U-Boot, Linux; 0 = good). Linux writes raw OOB[0:2]=ff ff on every page
+[E2] INFO: old format: BSP-written blocks look bad to both mainline readers | BSP byte-equal: n/a | BSP full block (1, 1) (raw BBM 3243), BSP u-boot.img block (0, 0) (last page erased -> good), BSP boot0 (0, 0): the ct3 nand_block_checkbad issue is the scrambled ff in OOB byte 0 of the last page; Linux sees the same. It cannot occur for pages the new stack writes
+  factory-bad variants (U-Boot raw scan, Linux ECC scan): [('marker byte 00 only', 1, 0), ('whole last page 00', 1, 1), ('marker 00 + random page', 1, 1)]
+[E3] DIFFERENT-BUT-FUNCTIONAL: factory bad-block markers: U-Boot raw scan vs Linux ECC scan | BSP byte-equal: n/a | ['marker byte 00 only', 'whole last page 00', 'marker 00 + random page'] -> (U-Boot, Linux) [(1, 0), (1, 1), (1, 1)]. With nand-on-flash-bbt (P1, overlay) and P4, U-Boot only uses Linux's BBT and never scans markers itself, so both always agree on Linux's view; Linux does NOT see a lone 00 marker byte on an otherwise erased page (ECC fails, nand_check_erased_ecc_chunk() counts 8 bitflips <= 40 and returns ff): such a block would be missing from the BBT that Linux creates, and so from U-Boot too
+  SPL with erased copy A: copy 1 match True; copy A: header read: nand_spl_load_image() = -22 (-22); copy B: ok (0)
+  SPL with copy A block all 00 (factory-bad style): copy 1 match True; copy A: header read: nand_spl_load_image() = -22 (-22); copy B: ok (0)
+[E4] PASS: SPL has no bad-block check: unusable block 4 -> P2 falls back to copy B | BSP byte-equal: n/a | erased copy A: copy B; copy A block all 00 (factory-bad style): copy B
+  SPL, 40 bitflips in every step of copy A: copy 0 match True; copy A: ok (0); copy B: not tried (1)
+[R1] PASS: SPL: 40 bitflips in every ECC step of copy A (t=40) | BSP byte-equal: n/a | copy A loaded and CRC-verified (copy A: ok (0); copy B: not tried (1))
+  SPL, 48 bitflips in step 3 of copy A page 0: copy -101 match False; SPL CRASHED with signal 8 (integer division by zero); copy A: 
+  SPL, 48 bitflips in step 3 of copy A page 1: copy -101 match False; SPL CRASHED with signal 8 (integer division by zero); copy A: image read: nand_spl_load_image() = -5
+  SPL, 48 bitflips in step 3 of copy A page 5: copy -101 match False; SPL CRASHED with signal 8 (integer division by zero); copy A: image read: nand_spl_load_image() = -5
+  SPL, 48 bitflips in step 3 of copy A page 50: copy -1 match False; copy A: image read: nand_spl_load_image() = -5 (-5); copy B: header read: nand_spl_load_image() = -5 (-5)
+  SPL, 48 bitflips in step 3 of copy A page 97: copy -1 match False; copy A: image read: nand_spl_load_image() = -5 (-5); copy B: header read: nand_spl_load_image() = -5 (-5)
+[R2] FAIL: SPL: uncorrectable step in copy A must fall back to copy B (P2) | BSP byte-equal: n/a | page of copy A with 48 flips (k = page index): k=0: crash, k=1: crash, k=5: crash, k=50: no copy, k=97: no copy. Cause in sunxi_nand_spl.c nand_read_buffer(): after a failing page of copy A it sets conf->nseeds = page % nseeds and keeps it (static conf), so copy B is read with a wrong seed period; at the next mismatch nseeds becomes 0 and "page % conf->nseeds" divides by zero (SIGFPE here; on the A20 SPL, built -march=armv7-a with the private libgcc, __aeabi_idivmod -> __div0() -> hang()). Copy B is never booted for k=[0, 1, 5, 50, 97]
+[R3] PASS: U-Boot: <=40 flips corrected, >40 reported (-EBADMSG), never silent | BSP byte-equal: n/a | (corrected, detected, silent) per 12 pages: {40: (12, 0, 0), 41: (0, 12, 0), 48: (0, 12, 0), 60: (0, 12, 0)}
+[R4] PASS: Linux self-read t/t+1; erased page with bitflips seen by U-Boot | BSP byte-equal: n/a | Linux (ok, detected, silent): {40: (8, 0, 0), 41: (0, 8, 0)}; erased page with n flips in one step -> U-Boot (n, ret, reads as ff): [(8, 0, True), (40, 0, True), (41, -74, False)] (nand_check_erased_ecc_chunk threshold = strength)
+[R5] PASS: boot0 (builder image) at the BROM read set-up (BCH 64, seed 0x4a80, NFC_SEQ) | BSP byte-equal: n/a | (ok, detected, silent) per 24 pages of a copy, by bitflips per page: {0: (24, 0, 0), 64: (24, 0, 0), 65: (0, 24, 0), 72: (0, 24, 0)}. A failing copy makes the BROM try the next block (4 copies). Note: the BSP reader PHY_SimpleRead_1K reports failure from 60 corrected bits on, because it re-reads without the randomizer when _check_ecc() returns ECC_LIMIT
