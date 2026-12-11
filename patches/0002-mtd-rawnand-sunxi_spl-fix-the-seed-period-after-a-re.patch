@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 02:30:00 +0100
+Subject: [PATCH 02/11] mtd: rawnand: sunxi_spl: fix the seed period after a
+ read error
+
+When a page of a randomized NAND cannot be corrected, nand_read_buffer()
+assumes that the seed period conf->nseeds was detected too long, sets it
+to the seed index of the failing page (page % nseeds) and reads the page
+again. Two cases are not handled:
+
+- If that index is 0, the period becomes 0 and the second read computes
+  page % 0 in nand_read_page(). With U-Boot's private libgcc this ends
+  in __div0(), which calls hang().
+
+- If the second read fails as well, the page is really corrupted, but
+  the shortened period stays in the configuration, which is a static
+  variable of nand_spl_load_image(). Every later read then uses wrong
+  seeds and fails, or divides by zero once page % nseeds is 0.
+
+A single uncorrectable page in the first U-Boot copy therefore also
+makes the copy at CONFIG_SYS_NAND_U_BOOT_OFFS_REDUND unreadable, or
+hangs the SPL before it gets there, although the second copy exists for
+exactly this case.
+
+Do not retry with a period of 0, and restore the period when the retry
+fails.
+
+The code has been like this since commit 7748b4148207 ("spl: nand:
+sunxi: add support for NAND config auto-detection"); the two earlier
+modulo-by-zero fixes, commit ea3f750c73e3 ("nand: sunxi: Fix modulo by
+zero error") and commit a0a984e14a41 ("spl: nand: sunxi: fix second
+case of modulo by zero error"), cover the case without randomizer only.
+
+Reproduced with this file running unmodified against a register-level
+model of the A10/A20 NAND controller and an 8 KiB-page MLC NAND
+(256 pages per block, BCH 40 bit/1 KiB, randomized): U-Boot at 0x800000
+and at 0xc00000, 48 bitflips in one ECC step of one page of the first
+copy, and a loader that tries the second copy after any error. With
+the damage in page 0, 1 or 5 of the image the SPL divides by zero, in
+page 50 or 97 the second copy cannot be read. With this change the
+second copy is loaded in all five cases. Not tested on hardware.
+---
+ drivers/mtd/nand/raw/sunxi_nand_spl.c | 22 ++++++++++++++--------
+ 1 file changed, 14 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/mtd/nand/raw/sunxi_nand_spl.c b/drivers/mtd/nand/raw/sunxi_nand_spl.c
+index 6de0b0a35545958a063151493485c7b9ec628a1e..22d8fdec4f84e98410ab45ba654e81c839b598d8 100644
+--- a/drivers/mtd/nand/raw/sunxi_nand_spl.c
++++ b/drivers/mtd/nand/raw/sunxi_nand_spl.c
+@@ -495,23 +495,29 @@ static int nand_read_buffer(struct nfc_config *conf, uint32_t offs,
+ 		 */
+ 		if (ret < 0 && conf->randomize) {
+ 			int cur_seed = page % conf->nseeds;
++			int nseeds = conf->nseeds;
+ 
+ 			/*
+-			 * We already tried all the seed values => we are
+-			 * facing a real corruption.
++			 * We already tried all the seed values, or there is
++			 * no shorter seed period to try => we are facing a
++			 * real corruption.
+ 			 */
+-			if (cur_seed < first_seed)
++			if (cur_seed < first_seed || !cur_seed)
+ 				return -EIO;
+ 
+ 			/* Try to adjust ->nseeds and read the page again... */
+ 			conf->nseeds = cur_seed;
+ 
+-			if (nand_change_column(0))
+-				return -EIO;
+-
+-			/* ... it still fails => it's a real corruption. */
+-			if (nand_read_page(conf, offs, dest, conf->page_size))
++			/*
++			 * ... it still fails => it's a real corruption.
++			 * Restore ->nseeds: the configuration is kept for
++			 * the next read, e.g. of a redundant copy.
++			 */
++			if (nand_change_column(0) ||
++			    nand_read_page(conf, offs, dest, conf->page_size)) {
++				conf->nseeds = nseeds;
+ 				return -EIO;
++			}
+ 		} else if (ret && conf->randomize) {
+ 			memset(dest, 0xff, conf->page_size);
+ 		}

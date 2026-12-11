@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vicy-DE <maier_victor@web.de>
 Date: Thu, 10 Dec 2026 23:34:51 +0100
-Subject: [PATCH 10/10] tools: sunxi-spl-image-builder: make the boot0 filler
+Subject: [PATCH 11/11] tools: sunxi-spl-image-builder: make the boot0 filler
  reproducible
 
 In boot0 mode the builder fills the unused part of every page from

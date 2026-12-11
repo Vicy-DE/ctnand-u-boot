@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vicy-DE <maier_victor@web.de>
 Date: Thu, 10 Dec 2026 23:12:46 +0100
-Subject: [PATCH 07/10] fs: ubifs: fix a double free on unmount
+Subject: [PATCH 08/11] fs: ubifs: fix a double free on unmount
 
 ubifs_ls(), ubifs_exists(), ubifs_size() and ubifs_read() each open the
 UBI volume into c->ubi and close it again, leaving c->ubi pointing to
