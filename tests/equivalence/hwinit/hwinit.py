@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Hardware-initialisation equivalence of the ctnand U-Boot with the U-Boot
-that booted the Cubietruck boards (proven: u-boot-2023.01 tree, ct4 deb).
+that booted the Cubietruck boards (proven: the ct4 build of U-Boot 2023.01).
 
 Compares configuration, control device tree and machine code; writes
-REPORT.md and detail files into --report. Run through run.sh.
+REPORT.md and detail files into --report. Run through run.sh, which also
+explains the two forms of the proven side (archive of the binaries that
+ran, or the rebuild from proven/).
 """
 
 import argparse
@@ -830,8 +832,16 @@ def same_but_date(ea, eb, r):
     return strip(va) == strip(vb)
 
 
+NO_ARCHIVE = ('needs the binaries that ran on the boards, which are not public (PROVEN_DIR); the proven '
+              'side of this run is the rebuild from U-Boot 2023.01 + proven/ct4.config + '
+              'proven/ct4-sources.patch')
+
+
 def check_provenance(rep, a, work):
     it = rep.item('P1', 'Which files are the proven ones (binaries that ran on the boards)')
+    if not a.proven_deb_dir:
+        it.status, it.summary = SKIP, NO_ARCHIVE
+        return it
     T = a.proven_tree
     deb_spl = os.path.join(a.proven_deb_dir, 'usr/lib/u-boot-cubietruck-nand/sunxi-spl.bin')
     deb_img = os.path.join(a.proven_deb_dir, 'usr/lib/u-boot-cubietruck-nand/u-boot.img')
@@ -839,8 +849,8 @@ def check_provenance(rep, a, work):
     tree_spl = os.path.join(T, 'spl/sunxi-spl.bin')
     checks.append(('deb sunxi-spl.bin == tree spl/sunxi-spl.bin', sha(deb_spl) == sha(tree_spl)))
     checks.append(('uboot-split/spl-hwinit-nand-2023.bin == tree spl/sunxi-spl.bin', sha(a.proven_split_spl) == sha(tree_spl)))
-    checks.append(('deb u-boot.img == chain-ct4/uboot-proper-ct4.img', sha(deb_img) == sha(a.proven_ct4_img)))
-    u = uimage(rd(a.proven_ct4_img))
+    checks.append(('deb u-boot.img == chain-ct4/uboot-proper-ct4.img', sha(deb_img) == sha(a.proven_img)))
+    u = uimage(rd(a.proven_img))
     checks.append(('uboot-proper-ct4.img: uImage magic, header CRC, data CRC', u['magic_ok'] and u['hcrc_ok'] and u['dcrc_ok']))
     checks.append(('uboot-proper-ct4.img payload == tree u-boot-dtb.bin', u['payload'] == rd(os.path.join(T, 'u-boot-dtb.bin'))))
     nodtb = objcopy_bin(os.path.join(T, 'u-boot'), os.path.join(work, 'proven-u-boot-nodtb.bin'), True)
@@ -857,7 +867,7 @@ def check_provenance(rep, a, work):
         if not ok:
             it.worse(FAIL)
     it.add('- SHA-256: sunxi-spl.bin %s; u-boot.img (ct4) %s; SPL ELF %s; U-Boot ELF %s' % (
-        sha(tree_spl)[:16], sha(a.proven_ct4_img)[:16], sha(os.path.join(T, 'spl/u-boot-spl'))[:16],
+        sha(tree_spl)[:16], sha(a.proven_img)[:16], sha(os.path.join(T, 'spl/u-boot-spl'))[:16],
         sha(os.path.join(T, 'u-boot'))[:16]))
     it.summary = ('tree spl/u-boot-spl and u-boot ELFs are exactly the SPL and U-Boot ct4 that ran on boards #2-#4'
                   if it.status == PASS else 'provenance chain BROKEN')
@@ -865,9 +875,14 @@ def check_provenance(rep, a, work):
 
 
 def check_rebuild(rep, a):
-    it = rep.item('P2', "Proven tree's .config reproduces the proven ELFs (the SPL is older than the .config)")
+    it = rep.item('P2', 'The public rebuild (2023.01 + proven/) has the code of the proven ELFs')
+    if not a.proven_deb_dir:
+        it.status, it.summary = SKIP, NO_ARCHIVE
+        return it
     T, R = a.proven_tree, a.proven_rebuild
     ok_cfg = rd(os.path.join(T, '.config')) == rd(os.path.join(R, '.config'))
+    it.add('- proven/ct4.config and proven/ct4-sources.patch equal the .config and the changed sources of '
+           'the proven tree (checked by run.sh before the comparison)')
     it.add('- rebuild .config == tree .config after olddefconfig: %s' % ok_cfg)
     if not ok_cfg:
         it.worse(FAIL)
@@ -885,10 +900,12 @@ def check_rebuild(rep, a):
     mod = []
     if a.proven_modified and os.path.exists(a.proven_modified):
         mod = [l.strip() for l in open(a.proven_modified) if l.strip()]
-    it.add('- sources of the tree that differ from pristine 2023.01 (copied into the rebuild): %s' % (', '.join(mod) or 'none'))
-    it.summary = ('pristine 2023.01 + the tree\'s %d changed sources + its .config rebuild to identical SPL code '
-                  '(%d symbols) and U-Boot code (%d symbols, only the build date differs)' % tuple([len(mod)] + notes)
-                  if it.status == PASS else 'the .config does NOT describe the proven SPL')
+    it.add('- sources of the tree that differ from pristine 2023.01 (proven/ct4-sources.patch): %s' % (', '.join(mod) or 'none'))
+    it.add('- The proven SPL ELF is older than the tree\'s .config (ct3/ct4 changed only the boot command), '
+           'so this also shows that the .config describes the SPL that ran.')
+    it.summary = ('pristine 2023.01 + proven/ct4-sources.patch (%d files) + proven/ct4.config rebuild to identical '
+                  'SPL code (%d symbols) and U-Boot code (%d symbols, only the build date differs)' % tuple([len(mod)] + notes)
+                  if it.status == PASS else 'proven/ does NOT describe the proven SPL')
     return it
 
 
@@ -984,12 +1001,12 @@ def check_sensitivity(rep, nelf, mut_tree):
 # ---- main ------------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--proven-tree', required=True)
-    ap.add_argument('--proven-deb-dir', required=True, help='dpkg-deb -x of the ct4.1 deb')
-    ap.add_argument('--proven-ct4-img', required=True)
-    ap.add_argument('--proven-split-spl', required=True)
-    ap.add_argument('--proven-rebuild', required=True)
-    ap.add_argument('--proven-modified', help='list of proven-tree sources that differ from pristine')
+    ap.add_argument('--proven-tree', required=True, help='build tree of the proven U-Boot (archive or rebuild)')
+    ap.add_argument('--proven-img', required=True, help='u-boot.img of the proven U-Boot')
+    ap.add_argument('--proven-deb-dir', help='archive only: dpkg-deb -x of the ct4.1 deb')
+    ap.add_argument('--proven-split-spl', help='archive only: the SPL binary of the first standalone boot')
+    ap.add_argument('--proven-rebuild', required=True, help='tree rebuilt from 2023.01 + proven/')
+    ap.add_argument('--proven-modified', help='list of the sources that proven/ct4-sources.patch changes')
     ap.add_argument('--new-tree', required=True, help='build tree kept by build.sh (KEEP_BUILD=1)')
     ap.add_argument('--new-out', required=True)
     ap.add_argument('--repo-out')
@@ -1016,10 +1033,11 @@ def main():
     stack_check(rep, pspl, nspl, pcfg, ncfg)
     check_proper_code(rep, elfcmp.Elf(os.path.join(T, 'u-boot'), T), elfcmp.Elf(os.path.join(N, 'u-boot'), N))
     check_nand_loader(rep, pspl, nspl, pcfg, ncfg, spl_res, T, N,
-                      [('proven ct4 (deb, block 4 on the boards)', a.proven_ct4_img),
+                      [('proven ct4 (deb, block 4 on the boards)' if a.proven_deb_dir else
+                        'proven ct4 (rebuilt)', a.proven_img),
                        ('new %s u-boot.img' % a.variant, os.path.join(O, 'u-boot.img'))])
     check_sizes(rep, {'spl': os.path.join(T, 'spl/u-boot-spl.bin'), 'sunxi': os.path.join(T, 'spl/sunxi-spl.bin'),
-                      'img': a.proven_ct4_img},
+                      'img': a.proven_img},
                 {'spl': os.path.join(O, 'u-boot-spl.bin'), 'sunxi': os.path.join(O, 'sunxi-spl.bin'),
                  'img': os.path.join(O, 'u-boot.img')}, pcfg, ncfg)
     check_rr(rep, a, nspl, ncfg)

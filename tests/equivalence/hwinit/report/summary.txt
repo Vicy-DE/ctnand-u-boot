@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 P1   PASS             Which files are the proven ones (binaries that ran on the boards)
-P2   PASS             Proven tree's .config reproduces the proven ELFs (the SPL is older than the .config)
+P2   PASS             The public rebuild (2023.01 + proven/) has the code of the proven ELFs
 P3   PASS             The analysed ctnand ELFs are those of the shipped out/ctnand binaries
 T1   PASS             Sensitivity: the comparison flags a changed DRAM clock and DCDC2 voltage
 C1   EXPECTED-DIFF    .config: every option, proven vs new
