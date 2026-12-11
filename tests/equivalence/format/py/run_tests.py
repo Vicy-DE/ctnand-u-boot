@@ -359,6 +359,32 @@ def test_uboot():
         'NAND_BBT_NO_OOB with on-flash BBT; P1 nand-on-flash-bbt=%s, overlay=%s' %
         (r, r2, du == dl, P1_BBT, OV_BBT))
 
+    # partial-page reads (read_subpage): UBI EC/VID headers, FIT header, mid-page
+    init_all()
+    sub = []
+    for p in range(3):
+        sim.linux_write_page(188 * PPB + p, ubi_page(p))
+    fit0 = rnd_page(0xF1)
+    sim.linux_write_page(12 * PPB, fit0)
+    cases = [(188 * PPB, 0, 64, ubi_page(0)), (188 * PPB + 1, 0, 64, ubi_page(1)),
+             (188 * PPB + 2, 0, 4096, ubi_page(2)), (12 * PPB, 0, 40, fit0),
+             (12 * PPB, 3000, 2000, fit0), (12 * PPB, 7168, 1024, fit0)]
+    for pg, col, ln, d in cases:
+        r, out, bf = sim.uboot_read_subpage(pg, col, ln)
+        sub.append(r == 0 and out == d[col:col + ln])
+    pg = 12 * PPB + 9
+    d = rnd_page(0xF2)
+    sim.linux_write_page(pg, d)
+    sim.inject(pg, 48, random.Random(9), steps=[3])
+    r_bad, out, bf = sim.uboot_read_subpage(pg, 3000, 1500)   # steps 2-4
+    r_ok, out2, bf2 = sim.uboot_read_subpage(pg, 0, 1024)     # step 0 only
+    ok = all(sub) and r_bad != 0 and r_ok == 0 and out2 == d[:1024]
+    row('C4', 'U-Boot partial-page reads (ecc.read_subpage) of Linux pages', 'yes',
+        'PASS' if ok else 'FAIL', 'n/a',
+        '%d reads (UBI EC/VID header 64 B, 4 KiB UBI data, FIT header 40 B, mid-page, last step): '
+        'all intact; with step 3 uncorrectable, a read over steps 2-4 returns %d and a read of '
+        'step 0 alone still succeeds' % (len(cases), r_bad))
+
     init_all()
     image = uboot_img()
     sim.bsp_wfile(4, image[:3 * PAGE], 0)
@@ -456,12 +482,36 @@ def test_boot0():
 
     rb_bsp = [brom_model_read(b, 24) for b in range(4)]
     rb_new = [brom_model_read(b, 24) for b in range(4, 8)]
-    ok = all(d == spl and not any(r) for d, r in rb_bsp + rb_new) and ck
+    # the image the new tooling will really write: out/ctnand/sunxi-spl-with-ecc.bin
+    ct_spl = open(os.path.join(S.CTNAND_OUT, 'sunxi-spl.bin'), 'rb').read()
+    ct_img = open(os.path.join(S.CTNAND_OUT, 'sunxi-spl-with-ecc.bin'), 'rb').read()
+    sim.flash_erase_block(8)
+    for p in range(len(ct_img) // RAW):
+        sim.linux_write_page_raw(8 * PPB + p, ct_img[p * RAW:(p + 1) * RAW])
+    rb_ct = brom_model_read(8, len(ct_img) // RAW)
+    ck_ct, ckmsg_ct = S.egon_checksum_ok(rb_ct[0])
+    brom_ct = all(sim.brom_read_1k(8 * PPB + p)[1] == ct_spl[p * 1024:(p + 1) * 1024]
+                  for p in range(len(ct_img) // RAW))
+    ok = all(d == spl and not any(r) for d, r in rb_bsp + rb_new) and ck and \
+        rb_ct[0] == ct_spl and not any(rb_ct[1]) and ck_ct and brom_ct
     row('D3', 'BROM-format read-back (BSP boot0 reader) of both, eGON checksum', 'yes',
         'PASS' if ok else 'FAIL', 'n/a',
         'PHY_SimpleRead_1K (seed 0x4a80, NFC_SEQ, 64 bit) on all 4 copies of each writer: 24 KiB '
         'returned == spl-hwinit-nand-2023.bin, ECC status 0, eGON.BT0 checksum valid; the BROM '
-        'consumes exactly the bytes shown identical in D2')
+        'consumes exactly the bytes shown identical in D2. Same for the image the new tooling '
+        'writes, out/ctnand/sunxi-spl-with-ecc.bin (raw MTD write): == out/ctnand/sunxi-spl.bin, '
+        '%s, also with the BROM read set-up of R5' % ckmsg_ct)
+
+    # pages the builder would leave erased: 1 KiB chunks that are all ff
+    ff = {}
+    for name, b in (('proven SPL', spl), ('ctnand SPL', ct_spl)):
+        ff[name] = [i for i in range(0, len(b), 1024) if b[i:i + 1024] == b'\xff' * 1024]
+    row('D5', 'no all-ff 1 KiB chunk in the SPL (the builder would leave that page erased)', 'yes',
+        'PASS' if not any(ff.values()) else 'FAIL', 'n/a',
+        'write_page() skips chunks of only ff ("We leave empty pages at 0xff") where the BSP '
+        'programs them; chunks found: %s. Both SPLs end in 0x00 padding (mkimage sunxi_egon), so '
+        'all 24 pages are written. The claim that the builder leaves the last page erased does '
+        'not hold for these images' % ff)
 
     if os.path.exists(S.JULY_BOOTPAGES):
         july = open(S.JULY_BOOTPAGES, 'rb').read()

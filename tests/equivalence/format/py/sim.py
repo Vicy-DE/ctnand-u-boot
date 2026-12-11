@@ -30,6 +30,8 @@ _uboot_init = _proto('uboot_init', C.c_int, C.c_int, C.c_int, C.c_int, C.c_int,
                      C.POINTER(C.c_int), C.POINTER(C.c_int), C.POINTER(C.c_int))
 _uboot_read_page = _proto('uboot_read_page', C.c_int, C.c_int, C.c_char_p, C.c_char_p,
                           C.POINTER(C.c_int))
+_uboot_read_subpage = _proto('uboot_read_subpage', C.c_int, C.c_int, C.c_int, C.c_int,
+                             C.c_char_p, C.POINTER(C.c_int))
 uboot_block_bad = _proto('uboot_block_bad', C.c_int, C.c_int)
 
 _linux_init = _proto('linux_init', C.c_int, C.c_int, C.c_int, C.c_int, C.c_int, C.c_int,
@@ -91,6 +93,13 @@ def uboot_read_page(page):
     bf = C.c_int()
     r = _uboot_read_page(page, d, o, C.byref(bf))
     return r, bytes(d.raw), bytes(o.raw), bf.value
+
+
+def uboot_read_subpage(page, col, length):
+    d = C.create_string_buffer(length)
+    bf = C.c_int()
+    r = _uboot_read_subpage(page, col, length, d, C.byref(bf))
+    return r, bytes(d.raw), bf.value
 
 
 # ----------------------------------------------------------------- Linux

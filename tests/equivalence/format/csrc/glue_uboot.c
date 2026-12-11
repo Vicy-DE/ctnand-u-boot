@@ -189,6 +189,29 @@ int uboot_read_page(int page, uint8_t *buf, uint8_t *oob, int *bitflips)
 	return 0;
 }
 
+/*
+ * nand_do_read_ops() for a read that does not cover the whole page (UBI
+ * headers, the FIT header): NAND_SUBPAGE_READ is set, so U-Boot calls
+ * ecc.read_subpage() for the ECC steps covering [col, col + len).
+ */
+int uboot_read_subpage(int page, int col, int len, uint8_t *out, int *bitflips)
+{
+	struct nand_chip *chip = &sn.nand;
+	struct mtd_info *mtd = nand_to_mtd(chip);
+	u32 failed = mtd->ecc_stats.failed;
+	static uint8_t bufpoi[EMU_PAGE];
+	int ret;
+
+	emu_owner(EMU_UBOOT);
+
+	ret = sunxi_nfc_hw_ecc_read_subpage(mtd, chip, col, len, bufpoi, page);
+	memcpy(out, bufpoi + col, len);
+	*bitflips = ret;
+	if (ret < 0)
+		return ret;
+	return mtd->ecc_stats.failed != failed ? -EBADMSG : 0;
+}
+
 /* nand_block_bad(): the OOB marker check used when there is no BBT */
 int uboot_block_bad(int block)
 {

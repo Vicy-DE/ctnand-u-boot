@@ -58,7 +58,7 @@ UB_FUNCS := to_sunxi_nand to_sunxi_nfc sunxi_nfc_wait_int sunxi_nfc_wait_cmd_fif
 	sunxi_nfc_randomizer_disable sunxi_nfc_randomize_bbm sunxi_nfc_randomizer_write_buf \
 	sunxi_nfc_randomizer_read_buf sunxi_nfc_hw_ecc_enable sunxi_nfc_hw_ecc_disable \
 	sunxi_nfc_user_data_to_buf sunxi_nfc_hw_ecc_read_chunk sunxi_nfc_hw_ecc_read_extra_oob \
-	sunxi_nfc_hw_ecc_read_page sunxi_nand_hw_common_ecc_ctrl_init
+	sunxi_nfc_hw_ecc_read_page sunxi_nfc_hw_ecc_read_subpage sunxi_nand_hw_common_ecc_ctrl_init
 UB_BASE  := nand_command_lp nand_check_erased_buf nand_check_erased_ecc_chunk \
 	nand_block_bad nand_get_bits_per_cell
 
@@ -84,7 +84,7 @@ LX_FUNCS := to_sunxi_nand to_sunxi_nfc sunxi_nfc_wait_events sunxi_nfc_wait_cmd_
 LX_BASE  := nand_bbm_get_next_page nand_block_bad nand_check_erased_buf \
 	nand_check_erased_ecc_chunk nand_get_bits_per_cell
 
-$(G)/uboot_defs.h: $(U)/.stamp tools/extract_c.py
+$(G)/uboot_defs.h: $(U)/.stamp tools/extract_c.py Makefile
 	@mkdir -p $(G)
 	{ $(EX) --defines $(U)/drivers/mtd/nand/raw/sunxi_nand.c 'NFC_\w+'; \
 	  $(EX) --defines $(U)/include/linux/mtd/rawnand.h \
@@ -92,24 +92,24 @@ $(G)/uboot_defs.h: $(U)/.stamp tools/extract_c.py
 	  $(EX) --defines $(U)/include/linux/mtd/bbm.h 'NAND_BBT_SCANLASTPAGE|NAND_BBT_SCAN2NDPAGE'; \
 	  $(EX) $(U)/include/linux/mtd/rawnand.h nand_opcode_8bits; } > $@
 
-$(G)/uboot_funcs.c: $(U)/.stamp tools/extract_c.py
+$(G)/uboot_funcs.c: $(U)/.stamp tools/extract_c.py Makefile
 	@mkdir -p $(G)
 	{ $(EX) $(U)/drivers/mtd/nand/raw/nand_base.c $(UB_BASE); \
 	  $(EX) $(U)/drivers/mtd/nand/raw/sunxi_nand.c $(UB_FUNCS); } > $@
 
-$(G)/linux_defs.h: tools/extract_c.py
+$(G)/linux_defs.h: tools/extract_c.py Makefile
 	@mkdir -p $(G)
 	{ $(EX) --defines $(KSRC)/sunxi_nand.c 'NFC_\w+'; \
 	  $(EX) --defines $(LINUX)/include/linux/mtd/rawnand.h \
 	    'NAND_CMD_\w+|NAND_BUSWIDTH_16|NAND_NEED_SCRAMBLING|NAND_NO_SUBPAGE_WRITE|NAND_SUBPAGE_READ|NAND_USES_DMA|NAND_BBM_\w+|NAND_CI_CELLTYPE_\w+'; \
 	  $(EX) --defines $(LINUX)/include/linux/mtd/nand.h 'NAND_ECC_MAXIMIZE_STRENGTH'; } > $@
 
-$(G)/linux_funcs.c: tools/extract_c.py
+$(G)/linux_funcs.c: tools/extract_c.py Makefile
 	@mkdir -p $(G)
 	{ $(EX) $(KSRC)/nand_base.c $(LX_BASE); \
 	  $(EX) $(KSRC)/sunxi_nand.c $(LX_FUNCS); } > $@
 
-$(G)/bsp_funcs.c: tools/extract_c.py
+$(G)/bsp_funcs.c: tools/extract_c.py Makefile
 	@mkdir -p $(G)
 	{ $(EX) $(BSRC)/physic/nand_simple_r.c NandStorageInfo random_seed; \
 	  $(EX) $(BSRC)/nfc/nfc_r.c pagesize ddr_param dumphex32 dumpreg nfc_repeat_mode_enable \
@@ -148,7 +148,7 @@ $(O)/uboot.o: csrc/glue_uboot.c csrc/shim_kernel.h $(G)/uboot_defs.h $(G)/uboot_
 	@mkdir -p $(O)
 	$(CC) $(CFLAGS) -c -o $@ csrc/glue_uboot.c
 	objcopy --keep-global-symbol=uboot_init --keep-global-symbol=uboot_read_page \
-		--keep-global-symbol=uboot_block_bad $@
+		--keep-global-symbol=uboot_read_subpage --keep-global-symbol=uboot_block_bad $@
 
 $(O)/linux.o: csrc/glue_linux.c csrc/shim_kernel.h $(G)/linux_defs.h $(G)/linux_funcs.c
 	@mkdir -p $(O)
