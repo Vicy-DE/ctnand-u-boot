@@ -11,10 +11,10 @@ CONFIG_BOOTCOMMAND="run ctnand_bootcmd". Boot order:
     /boot/extlinux/extlinux.conf from UBIFS volume "rootfs" on the UBI
     partition "rootfs", through the distro ubifs_boot script; sysboot
     tries the remaining labels when the default label cannot be loaded;
- 2. the raw FIT slots boot-a and boot-b, the one with the higher
-    /ctnand,generation first, read with bad-block skipping and
-    hash-checked by bootm, with bootargs cleared so that the kernel
-    uses /chosen/bootargs from the FIT's DTB;
+ 2. the raw FIT slots boot-a and boot-b: both read into RAM with
+    bad-block skipping, then booted from there, the one with the higher
+    /ctnand,generation first, hash-checked by bootm, with bootargs
+    cleared so that the kernel uses /chosen/bootargs from the FIT's DTB;
  3. removable media and network through distro_bootcmd.
 
 Each step returns only when it could not boot, so every failure (UBI
@@ -22,32 +22,32 @@ attach, UBIFS mount, missing or unreadable files, bad FIT) leads to
 the next step. The UBIFS target is defined here rather than in
 sunxi-common.h so that other sunxi boards are not affected.
 
-The slot order: Linux writes a new kernel into the slot with the lower
-generation, a 32-bit cell in the root node of the FIT. Its value lies in
-the header page, but its name lies in the FDT strings block at the end
-of the image, so ctnand_probe_gen reads only the header page and the
-strings block. As the image is written with bad-block skipping, the
-strings block is looked for from the block it lies in without bad
-blocks onwards, until the mandatory root property "description"
-resolves. That is two or three page reads per slot, one or two more per
-bad block before the strings block, instead of the whole image. A slot
-without a readable generation goes last, boot-a goes first on equal
-generations, and a slot that fails bootm's hash check or does not boot
-is followed by the other one.
+The slot order follows the generation contract of ctnand-bootchain,
+which writes a new kernel into the slot with the lower generation, a
+32-bit cell in the root node of the FIT. Its name lies in the FDT
+strings block at the end of the image, and a slot has a generation only
+if its whole FIT reads without an uncorrectable page, so each slot is
+read completely, into its own 48 MiB window (0x50000000, 0x54000000).
+The newer slot then boots from RAM without a second read. Generation:
+4 bytes, 1 to 0xFFFF, else 0; boot-a is newer on a tie; a slot that
+was read but has generation 0 is still tried, after the other one; a
+slot that fails bootm's hash check or does not boot is followed by the
+other one. Compared with trying boot-a first and reading boot-b only
+when it fails, this reads one more FIT on the fallback path.
 
 The environment never writes to the NAND; the partitions are marked
 read-only in CONFIG_MTDPARTS_DEFAULT.
 ---
- board/sunxi/ctnand.env | 155 +++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 155 insertions(+)
+ board/sunxi/ctnand.env | 129 +++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 129 insertions(+)
  create mode 100644 board/sunxi/ctnand.env
 
 diff --git a/board/sunxi/ctnand.env b/board/sunxi/ctnand.env
 new file mode 100644
-index 0000000000000000000000000000000000000000..3d5237b3f481bfd672d3208b838ebc5cd3fe0df2
+index 0000000000000000000000000000000000000000..0102ef7458514ce529755a16fdaebcf18b095be0
 --- /dev/null
 +++ b/board/sunxi/ctnand.env
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,129 @@
 +/* SPDX-License-Identifier: GPL-2.0+ */
 +/*
 + * ctnand: boot flow of a Cubietruck that boots from its MLC NAND.
@@ -63,10 +63,10 @@ index 0000000000000000000000000000000000000000..3d5237b3f481bfd672d3208b838ebc5c
 + *                    sysboot. sysboot tries the other labels when the
 + *                    default label cannot be loaded.
 + *  2. ctnand_slots   raw FIT images in MTD partitions boot-a and boot-b,
-+ *                    the one with the higher generation first, read with
-+ *                    bad-block skipping; bootm checks the hashes. bootargs
-+ *                    is cleared, so the kernel gets /chosen/bootargs of the
-+ *                    DTB inside the FIT.
++ *                    both read with bad-block skipping, then booted from
++ *                    RAM, the one with the higher generation first; bootm
++ *                    checks the hashes. bootargs is cleared, so the kernel
++ *                    gets /chosen/bootargs of the DTB inside the FIT.
 + *  3. ctnand_rescue  SD card, SATA, USB, PXE, DHCP (distro_bootcmd).
 + *
 + * If all steps fail, U-Boot stops at the prompt and CONFIG_BOOT_RETRY_TIME
@@ -79,12 +79,9 @@ index 0000000000000000000000000000000000000000..3d5237b3f481bfd672d3208b838ebc5c
 + * words that GCC predefines as macros (the name of the OS, "unix").
 + */
 +
-+ctnand_fit_addr=0x50000000
-+
-+/* NAND offset and size of the slot partitions in CONFIG_MTDPARTS_DEFAULT */
-+ctnand_boot_a_off=0x01800000
-+ctnand_boot_b_off=0x04800000
-+ctnand_slot_size=0x03000000
++/* RAM for the FIT of each slot: 64 MiB apart, a slot holds at most 48 MiB */
++ctnand_fit_a=0x50000000
++ctnand_fit_b=0x54000000
 +
 +ctnand_bootcmd=
 +	run ctnand_fs;
@@ -102,102 +99,79 @@ index 0000000000000000000000000000000000000000..3d5237b3f481bfd672d3208b838ebc5c
 +	bootubioff=;
 +	run ubifs_boot
 +
++/*
++ * Both slots are read first, then booted from RAM, the newer one first.
++ * Newer: the higher generation (/ctnand,generation, ctnand-bootchain
++ * writes a new kernel into the slot with the lower one); boot-a on a tie,
++ * which includes two slots without a generation. A slot that could be
++ * read but has no generation is still tried, after the other one.
++ * ctnand_gen_a/_b are 0x%08X strings, as test -gt needs them.
++ */
 +ctnand_slots=
 +	setenv bootargs;
-+	run ctnand_slot_order;
++	run ctnand_select_boot-a ctnand_slot_load;
++	setenv ctnand_gen_a ${ctnand_gen};
++	setenv ctnand_ok_a ${ctnand_ok};
++	run ctnand_select_boot-b ctnand_slot_load;
++	setenv ctnand_gen_b ${ctnand_gen};
++	setenv ctnand_ok_b ${ctnand_ok};
++	setenv ctnand_order boot-a boot-b;
++	if test ${ctnand_gen_b} -gt ${ctnand_gen_a}; then
++		setenv ctnand_order boot-b boot-a;
++	fi;
++	echo ctnand: FIT slot order ${ctnand_order};
 +	for ctnand_slot in ${ctnand_order}; do
-+		run ctnand_slot_boot;
++		run ctnand_select_${ctnand_slot} ctnand_slot_boot;
 +	done;
 +	echo ctnand: no bootable FIT slot
 +
-+/*
-+ * Newest slot first. ctnand-bootchain writes a new kernel into the slot
-+ * with the lower /ctnand,generation, so the higher generation holds the
-+ * newer kernel. ctnand_order is "boot-b boot-a" if boot-b has a valid
-+ * generation and boot-a has none or a lower one, else "boot-a boot-b":
-+ * boot-a comes first on equal generations and when neither has one. A
-+ * slot without a valid generation is still tried, after the other one.
-+ * Generations are fixed-width 0x%08X strings, so the string comparison
-+ * of itest.s is a numeric one.
-+ */
-+ctnand_slot_order=
-+	setenv ctnand_probe boot-a;
-+	setenv ctnand_probe_off ${ctnand_boot_a_off};
-+	run ctnand_probe_gen;
-+	setenv ctnand_gen_a ${ctnand_gen};
-+	setenv ctnand_probe boot-b;
-+	setenv ctnand_probe_off ${ctnand_boot_b_off};
-+	run ctnand_probe_gen;
-+	setenv ctnand_gen_b ${ctnand_gen};
-+	setenv ctnand_order boot-a boot-b;
-+	if test -n "${ctnand_gen_b}"; then
-+		if test -z "${ctnand_gen_a}" || itest.s ${ctnand_gen_b} -gt ${ctnand_gen_a}; then
-+			setenv ctnand_order boot-b boot-a;
-+		fi;
-+	fi;
-+	echo ctnand: FIT slot order ${ctnand_order}
++/* Slot partition, its RAM, and whether its FIT was read completely */
++ctnand_select_boot-a=
++	setenv ctnand_part boot-a;
++	setenv ctnand_addr ${ctnand_fit_a};
++	setenv ctnand_ok ${ctnand_ok_a}
++
++ctnand_select_boot-b=
++	setenv ctnand_part boot-b;
++	setenv ctnand_addr ${ctnand_fit_b};
++	setenv ctnand_ok ${ctnand_ok_b}
 +
 +/*
-+ * ctnand_gen = /ctnand,generation of the FIT in slot ${ctnand_probe} at
-+ * NAND offset ${ctnand_probe_off}, as 0x%08X; empty if the slot has no
-+ * readable FIT header, or the property is missing or not a 32-bit cell
-+ * from 0 to 0xFFFF.
-+ *
-+ * The value lies in the first page, but the property names lie in the
-+ * FDT strings block at the end of the FIT. So only the header page and
-+ * the one or two pages of the strings block are read, not the images.
-+ * The FIT is written with bad-block skipping: logical block k of the
-+ * image is block k of the slot plus the bad blocks before it. Blocks k,
-+ * k+1, ... of the slot are tried, each read with bad-block skipping,
-+ * until the property "description" of the root node (mandatory in a
-+ * FIT) resolves; the tries before hold image data. Each try starts
-+ * inside the slot and reads at most 16 KiB.
++ * Read the FIT of slot ${ctnand_part} to ${ctnand_addr}: the header page
++ * first for its size (the FIT must carry its data inside the FDT, mkimage
++ * without -E), then all of it. ctnand_ok = 1 if that worked: FDT magic,
++ * totalsize within the good blocks of the slot, no uncorrectable page.
++ * ctnand_gen = /ctnand,generation if ctnand_ok and the property is 4 bytes
++ * from 1 to 0xFFFF, else 0x00000000. fdt get value gives such a value as
++ * 0x%08X; itest.s compares it as a string with the fixed-width bounds, so
++ * a value that fdt get value prints as a string cannot pass.
 + */
-+ctnand_probe_gen=
-+	setenv ctnand_gen;
-+	setenv ctnand_str_nand 0;
-+	setenv ctnand_str_end 0;
-+	if nand read ${ctnand_fit_addr} ${ctnand_probe} 0x2000 &&
-+	   fdt addr -q ${ctnand_fit_addr} &&
-+	   fdt header get ctnand_str_off off_dt_strings &&
-+	   fdt header get ctnand_str_len size_dt_strings &&
-+	   itest ${ctnand_str_len} -le 0x2000; then
-+		setexpr ctnand_str_pad ${ctnand_str_off} % 0x2000;
-+		setexpr ctnand_str_off ${ctnand_str_off} - ${ctnand_str_pad};
-+		setexpr ctnand_str_len ${ctnand_str_len} + ${ctnand_str_pad};
-+		setexpr ctnand_str_ram ${ctnand_fit_addr} + ${ctnand_str_off};
-+		setexpr ctnand_str_nand ${ctnand_probe_off} + ${ctnand_str_off};
-+		setexpr ctnand_str_end ${ctnand_probe_off} + ${ctnand_slot_size};
-+	fi;
-+	while itest ${ctnand_str_nand} -lt ${ctnand_str_end}; do
-+		if nand read ${ctnand_str_ram} ${ctnand_str_nand} ${ctnand_str_len} &&
-+		   fdt get size ctnand_desc / description; then
-+			fdt get value ctnand_gen / ctnand,generation;
-+			setenv ctnand_str_end 0;
++ctnand_slot_load=
++	setenv ctnand_gen 0x00000000;
++	setenv ctnand_ok;
++	if nand read ${ctnand_addr} ${ctnand_part} 0x2000 &&
++	   fdt addr ${ctnand_addr} &&
++	   fdt header get ctnand_size totalsize &&
++	   nand read ${ctnand_addr} ${ctnand_part} ${ctnand_size}; then
++		setenv ctnand_ok 1;
++		if fdt get size ctnand_len / ctnand,generation &&
++		   itest ${ctnand_len} -eq 4 &&
++		   fdt get value ctnand_val / ctnand,generation &&
++		   itest.s ${ctnand_val} -ge 0x00000001 &&
++		   itest.s ${ctnand_val} -le 0x0000FFFF; then
++			setenv ctnand_gen ${ctnand_val};
 +		fi;
-+		setexpr ctnand_str_nand ${ctnand_str_nand} + 0x200000;
-+	done;
-+	if test -n "${ctnand_gen}" && itest.s ${ctnand_gen} -ge 0x00000000 &&
-+	   itest.s ${ctnand_gen} -le 0x0000FFFF; then
-+		echo ctnand: FIT slot ${ctnand_probe} generation ${ctnand_gen};
++		echo ctnand: FIT slot ${ctnand_part} read, generation ${ctnand_gen};
 +	else
-+		setenv ctnand_gen;
-+		echo ctnand: FIT slot ${ctnand_probe} has no valid generation;
++		echo ctnand: FIT slot ${ctnand_part} not readable;
 +	fi
 +
-+/*
-+ * Read the FDT header page first to learn the image size; the FIT must
-+ * carry its data inside the FDT (mkimage without -E).
-+ */
 +ctnand_slot_boot=
-+	echo ctnand: trying FIT slot ${ctnand_slot};
-+	if nand read ${ctnand_fit_addr} ${ctnand_slot} 0x2000 &&
-+	   fdt addr ${ctnand_fit_addr} &&
-+	   fdt header get ctnand_fit_size totalsize &&
-+	   nand read ${ctnand_fit_addr} ${ctnand_slot} ${ctnand_fit_size}; then
-+		bootm ${ctnand_fit_addr};
++	if test -n "${ctnand_ok}"; then
++		echo ctnand: trying FIT slot ${ctnand_part};
++		bootm ${ctnand_addr};
 +	fi;
-+	echo ctnand: FIT slot ${ctnand_slot} failed
++	echo ctnand: FIT slot ${ctnand_part} failed
 +
 +ctnand_rescue=
 +	echo ctnand: trying removable media and network;

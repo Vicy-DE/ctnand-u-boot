@@ -24,10 +24,10 @@ would scan all 3904 blocks a second time with the same result.
  1 file changed, 36 insertions(+)
 
 diff --git a/board/sunxi/ctnand.env b/board/sunxi/ctnand.env
-index 3d5237b3f481bfd672d3208b838ebc5cd3fe0df2..ab4aef8f5ff455da9cbb5d77d38fe6b69427537a 100644
+index 0102ef7458514ce529755a16fdaebcf18b095be0..57f24ad5f4e115061a7dc0f1c81dc20d32e4071a 100644
 --- a/board/sunxi/ctnand.env
 +++ b/board/sunxi/ctnand.env
-@@ -153,3 +153,39 @@ ctnand_rescue=
+@@ -127,3 +127,39 @@ ctnand_rescue=
  	echo ctnand: trying removable media and network;
  	setenv boot_targets mmc0 scsi0 usb0 pxe dhcp;
  	run distro_bootcmd

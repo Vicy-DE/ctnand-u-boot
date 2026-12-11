@@ -21,9 +21,10 @@ Checked for every scenario, besides its expected boot path:
 
 The summary shows the NAND page reads and the UBI attaches of each path
 (the emulator's counters); sandbox-results.json keeps them. A scenario in
-READ_BUDGET must read at most that many pages between its first and its
-last "ctsim" command. A scenario whose image mkimages.py did not build
-(tool-* without the FITs of ctnand-bootchain) is skipped.
+READ_EXACT must read exactly the pages that facts.json gives for its
+image between its first and its last "ctsim" line. A scenario whose
+image mkimages.py did not build (tool-* without the FITs of
+ctnand-bootchain) is skipped.
 
 Usage: run.py [-j N] [--env-out DIR] [scenario...]
   --env-out DIR   take <variant>/u-boot-initial-env from DIR instead of out/
@@ -103,12 +104,13 @@ SCENARIOS = {
                       ["Skipping bad block 0x01a00000"], []),
     # --- FIT slots ----------------------------------------------------------------
     "slot-a-hash-mismatch": ("nofs-slota-bad", {}, "ctnand", BOOT, "slot-b",
-                             ["ctnand: FIT slot boot-a failed"], []),
+                             ["ctnand: FIT slot order boot-a boot-b", "ctnand: FIT slot boot-a failed"], []),
+    # an uncorrectable page or no FIT: no generation, and nothing to boot from RAM
     "slot-a-unreadable": ("nofs", {"ecc": [F("page_slot_a_mid")]}, "ctnand", BOOT, "slot-b",
-                          ["ctnand: FIT slot boot-a failed"], []),
-    # an erased slot has no generation: the other slot first
+                          ["ctnand: FIT slot boot-a not readable", "ctnand: FIT slot order boot-b boot-a"],
+                          ["ctnand: trying FIT slot boot-a"]),
     "slot-a-erased": ("nofs-slota-erased", {}, "ctnand", BOOT, "slot-b",
-                      ["ctnand: FIT slot boot-a has no valid generation", "ctnand: FIT slot order boot-b boot-a"],
+                      ["ctnand: FIT slot boot-a not readable", "ctnand: FIT slot order boot-b boot-a"],
                       ["ctnand: trying FIT slot boot-a"]),
     "nothing-bootable": ("nofs-noslots", {}, "ctnand", NO_NET_WAIT + BOOT + "; ctsim", None,
                          ["ctnand: no bootable FIT slot", "ctnand: trying removable media and network",
@@ -129,66 +131,77 @@ SCENARIOS = {
                             "nand bad; ubi part rootfs; ubifsmount ubi0:rootfs; ubifsumount; " + BOOT,
                             "l0", ["  01a00000", "  05000000", "  19000000"], []),
     # --- slot order: the higher /ctnand,generation first ---------------------------------
-    # nofs: slot A generation 2, slot B generation 1; bad blocks 13 (boot-a) and 40
-    # (boot-b) lie before the strings block of each FIT, so the probe needs two tries
+    # both slots are read into RAM, then the newer one boots from there; nofs:
+    # slot A generation 2, slot B generation 1, bad blocks 13 (boot-a) and 40 (boot-b)
     "slots-a-newer": ("nofs", {}, "ctnand", BOOT, "slot-a",
-                      ["ctnand: FIT slot boot-a generation 0x00000002",
-                       "ctnand: FIT slot boot-b generation 0x00000001", "ctnand: FIT slot order boot-a boot-b"],
+                      ["ctnand: FIT slot boot-a read, generation 0x00000002",
+                       "ctnand: FIT slot boot-b read, generation 0x00000001",
+                       "ctnand: FIT slot order boot-a boot-b", "Skipping bad block 0x01a00000",
+                       "Skipping bad block 0x05000000"],
                       ["ctnand: trying FIT slot boot-b"]),
     "slots-b-newer": ("nofs-b-newer", {}, "ctnand", BOOT, "slot-b",
-                      ["ctnand: FIT slot boot-a generation 0x00000001",
-                       "ctnand: FIT slot boot-b generation 0x00000002", "ctnand: FIT slot order boot-b boot-a"],
+                      ["ctnand: FIT slot boot-a read, generation 0x00000001",
+                       "ctnand: FIT slot boot-b read, generation 0x00000002", "ctnand: FIT slot order boot-b boot-a"],
                       ["ctnand: trying FIT slot boot-a"]),
     "slots-gen-equal": ("nofs-gen-equal", {}, "ctnand", BOOT, "slot-a",
-                        ["ctnand: FIT slot boot-a generation 0x00000002",
-                         "ctnand: FIT slot boot-b generation 0x00000002", "ctnand: FIT slot order boot-a boot-b"],
+                        ["ctnand: FIT slot boot-a read, generation 0x00000002",
+                         "ctnand: FIT slot boot-b read, generation 0x00000002", "ctnand: FIT slot order boot-a boot-b"],
                         ["ctnand: trying FIT slot boot-b"]),
-    # the newest slot first, its hash check fails, the other one boots
+    "slots-gen-max": ("nofs-gen-max", {}, "ctnand", BOOT, "slot-b",
+                      ["ctnand: FIT slot boot-a read, generation 0x0000FFFE",
+                       "ctnand: FIT slot boot-b read, generation 0x0000FFFF", "ctnand: FIT slot order boot-b boot-a"],
+                      ["ctnand: trying FIT slot boot-a"]),
+    # the newest slot first, its hash check fails, the other one boots (from RAM)
     "slots-newest-hash-mismatch": ("nofs-b-newer-b-bad", {}, "ctnand", BOOT, "slot-a",
                                    ["ctnand: FIT slot order boot-b boot-a", "ctnand: FIT slot boot-b failed",
                                     "ctnand: trying FIT slot boot-a"], []),
     "slots-newest-header-unreadable": ("nofs-b-newer", {"ecc": [F("page_slot_b_head")]}, "ctnand", BOOT,
-                                       "slot-a", ["ctnand: FIT slot boot-b has no valid generation",
+                                       "slot-a", ["ctnand: FIT slot boot-b not readable",
                                                   "ctnand: FIT slot order boot-a boot-b"],
                                        ["ctnand: trying FIT slot boot-b"]),
-    "slots-newest-strings-unreadable": ("nofs-b-newer", {"ecc": [F("page_slot_b_strings")]}, "ctnand", BOOT,
-                                        "slot-a", ["ctnand: FIT slot boot-b has no valid generation",
-                                                   "ctnand: FIT slot order boot-a boot-b"],
-                                        ["ctnand: trying FIT slot boot-b"]),
-    # slot A in the format before ctnand-bootchain (no generation): tried last
+    "slots-newest-page-unreadable": ("nofs-b-newer", {"ecc": [F("page_slot_b_mid")]}, "ctnand", BOOT,
+                                     "slot-a", ["ctnand: FIT slot boot-b not readable",
+                                                "ctnand: FIT slot order boot-a boot-b"],
+                                     ["ctnand: trying FIT slot boot-b"]),
+    # generation 0: none, the other slot first, but still tried
     "slots-no-generation-last": ("nofs-a-legacy", {}, "ctnand", BOOT, "slot-b",
-                                 ["ctnand: FIT slot boot-a has no valid generation",
+                                 ["ctnand: FIT slot boot-a read, generation 0x00000000",
                                   "ctnand: FIT slot order boot-b boot-a"],
                                  ["ctnand: trying FIT slot boot-a"]),
+    "slots-no-generation-tried": ("nofs-a-legacy-b-bad", {}, "ctnand", BOOT, "slot-a",
+                                  ["ctnand: FIT slot boot-a read, generation 0x00000000",
+                                   "ctnand: FIT slot order boot-b boot-a", "ctnand: FIT slot boot-b failed",
+                                   "ctnand: trying FIT slot boot-a"], []),
+    "slots-gen-zero": ("nofs-a-gen0", {}, "ctnand", BOOT, "slot-b",
+                       ["ctnand: FIT slot boot-a read, generation 0x00000000",
+                        "ctnand: FIT slot order boot-b boot-a"], ["ctnand: trying FIT slot boot-a"]),
+    "slots-gen-out-of-range": ("nofs-b-gen-big", {}, "ctnand", BOOT, "slot-a",
+                               ["ctnand: FIT slot boot-b read, generation 0x00000000",
+                                "ctnand: FIT slot order boot-a boot-b"], ["ctnand: trying FIT slot boot-b"]),
+    "slots-gen-wrong-length": ("nofs-b-gen-wide", {}, "ctnand", BOOT, "slot-a",
+                               ["ctnand: FIT slot boot-b read, generation 0x00000000",
+                                "ctnand: FIT slot order boot-a boot-b"], ["ctnand: trying FIT slot boot-b"]),
     "slots-both-hash-mismatch": ("nofs-both-bad", {}, "ctnand", NO_NET_WAIT + BOOT + "; ctsim", None,
                                  ["ctnand: FIT slot order boot-a boot-b", "ctnand: FIT slot boot-a failed",
                                   "ctnand: FIT slot boot-b failed", "ctnand: no bootable FIT slot",
                                   "ctnand: trying removable media and network", "BOOTP broadcast"], []),
     "slots-both-headers-unreadable": ("nofs", {"ecc": [F("page_slot_a_head"), F("page_slot_b_head")]},
                                       "ctnand", NO_NET_WAIT + BOOT + "; ctsim", None,
-                                      ["ctnand: FIT slot boot-a has no valid generation",
-                                       "ctnand: FIT slot boot-b has no valid generation",
+                                      ["ctnand: FIT slot boot-a not readable", "ctnand: FIT slot boot-b not readable",
                                        "ctnand: no bootable FIT slot", "ctnand: trying removable media and network",
-                                       "BOOTP broadcast"], []),
-    # the strings block of slot B runs from block 39 into block 41 (40 is bad)
-    "slots-strings-across-bad-block": ("nofs-b-edge", {}, "ctnand", BOOT, "slot-b-edge",
-                                       ["ctnand: FIT slot boot-b generation 0x00000002",
-                                        "ctnand: FIT slot order boot-b boot-a", "Skipping bad block 0x05000000"],
-                                       ["ctnand: trying FIT slot boot-a"]),
-    # what the order costs: header page and strings block of each slot ("nand bad"
-    # first: the bad-block table is read at the first bad-block check)
-    "slot-order-reads": ("nofs-nobad-b-newer", {}, "ctnand", "nand bad; ctsim; run ctnand_slot_order; ctsim",
-                         None, ["ctnand: FIT slot order boot-b boot-a"], ["Skipping bad block"]),
-    "slot-order-reads-bad-blocks": ("nofs-b-newer", {}, "ctnand", "nand bad; ctsim; run ctnand_slot_order; ctsim",
-                                    None, ["ctnand: FIT slot order boot-b boot-a"], []),
+                                       "BOOTP broadcast"], ["ctnand: trying FIT slot"]),
+    # what the slot step reads: the header page and the whole FIT of each slot,
+    # once; the boot then needs no NAND read
+    "slot-reads": ("nofs-b-newer", {}, "ctnand", "nand bad; ctsim; run ctnand_slots", "slot-b",
+                   ["ctnand: FIT slot order boot-b boot-a"], []),
     # the FITs that ctnand-bootchain slot-sync wrote (A generation 1, B generation 2),
     # and the same with generation 3 written into slot A
     "tool-fits-b-newer": ("tool", {}, "ctnand", BOOT, "tool-slot-b",
-                          ["ctnand: FIT slot boot-a generation 0x00000001",
-                           "ctnand: FIT slot boot-b generation 0x00000002", "ctnand: FIT slot order boot-b boot-a"],
+                          ["ctnand: FIT slot boot-a read, generation 0x00000001",
+                           "ctnand: FIT slot boot-b read, generation 0x00000002", "ctnand: FIT slot order boot-b boot-a"],
                           ["ctnand: trying FIT slot boot-a"]),
     "tool-fits-a-newer": ("tool-a-newer", {}, "ctnand", BOOT, "tool-slot-a",
-                          ["ctnand: FIT slot boot-a generation 0x00000003",
+                          ["ctnand: FIT slot boot-a read, generation 0x00000003",
                            "ctnand: FIT slot order boot-a boot-b"], ["ctnand: trying FIT slot boot-b"]),
     # --- optional boot counter: altbootcmd tries the slots first (P9) ------------------
     "altbootcmd-slots-first": ("good", {}, "ctnand-bc", "run altbootcmd", "slot-a",
@@ -226,11 +239,9 @@ SCENARIOS = {
 }
 
 
-# page reads allowed between the first and the last "ctsim" of a scenario:
-# 2 slots x (header page + strings block, at most 2 pages) without bad
-# blocks; one more try of 1 or 2 pages per slot with one bad block before
-# the strings block. Reading the FITs instead would cost 1770 pages each.
-READ_BUDGET = {"slot-order-reads": 6, "slot-order-reads-bad-blocks": 10}
+# page reads between the first and the last "ctsim" line of a scenario, as
+# the facts.json key of its image ("ctsim-boot" prints the counters too)
+READ_EXACT = {"slot-reads": "slot_read_pages"}
 
 
 def resolve(facts, image, spec):
@@ -283,11 +294,12 @@ def run_one(name, facts, timeout):
                       NOISE if name == "serial-noise" else None)
     must = [m if isinstance(m, tuple) else m % subst for m in must]
     name, booted, errs = check(name, log, facts, expect, must, mustnot)
-    if name in READ_BUDGET:
+    if name in READ_EXACT:
         reads = [int(n) for n in re.findall(r"ctsim: page_reads=(\d+)", log)]
         used = reads[-1] - reads[0] if len(reads) >= 2 else None
-        if used is None or used > READ_BUDGET[name]:
-            errs.append("page reads: %s, at most %d allowed" % (used, READ_BUDGET[name]))
+        want = facts["images"][image][READ_EXACT[name]]
+        if used != want:
+            errs.append("page reads: %s, expected %d" % (used, want))
         return name, booted, errs, used, counters(log)[1]
     return (name, booted, errs) + counters(log)[:2]
 

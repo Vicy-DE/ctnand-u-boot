@@ -9,10 +9,11 @@
             keyed autoboot and reset-on-timeout; test switches only in the
             test variant; the sandbox uses the production values
   env       default environment: the boot order and the fallback after each
-            step; the FIT slots newest first (generation probe inside the
-            slot partitions of mtdparts, cheap reads, tie and no-generation
-            rules); every command of the ctnand scripts from a read-only
-            list and built in; no command that writes to the flash
+            step; the FIT slots: both read completely into separate RAM,
+            generation as in the contract, the newer one booted first from
+            RAM, boot-a on a tie, no second read; every command of the ctnand
+            scripts from a read-only list and built in; no command that
+            writes to the flash
   env-diff  default environment against that of the previous release
             (tests/env-baseline/): every added, removed or changed variable
             is explained in ENV_CHANGES, and nothing else differs
@@ -268,57 +269,46 @@ def check_env(v, env, dup, cfg):
           "/boot/" in env.get("boot_prefixes", "").split(),
           "%s: looks for /boot/extlinux/extlinux.conf" % v)
     sl = env.get("ctnand_slots", "")
-    check(sl == "setenv bootargs; run ctnand_slot_order; for ctnand_slot in ${ctnand_order}; do "
-                "run ctnand_slot_boot; done; echo ctnand: no bootable FIT slot",
-          "%s: ctnand_slots = clear bootargs (the FIT DTB has them), order the slots, try each in that order, "
-          "then fall through" % v, sl)
-    # newest first: the generation of each slot, boot-b first only if it is newer
-    parts = {n: (o, s) for n, o, s, _ in parse_mtdparts(cfg["CONFIG_MTDPARTS_DEFAULT"])[1]}
-    offs = {s: int(env.get("ctnand_%s_off" % s.replace("-", "_"), "-1"), 16) for s in ("boot-a", "boot-b")}
-    size = int(env.get("ctnand_slot_size", "-1"), 16)
-    check(all(s in parts and parts[s] == (offs[s], size) for s in offs),
-          "%s: ctnand_boot_a_off, ctnand_boot_b_off, ctnand_slot_size = boot-a and boot-b of mtdparts" % v,
-          (offs, size))
-    so = env.get("ctnand_slot_order", "")
-    probes = re.findall(r"setenv ctnand_probe (\S+); setenv ctnand_probe_off \$\{ctnand_(\w+)_off\}; "
-                        r"run ctnand_probe_gen; setenv ctnand_gen_(\w) \$\{ctnand_gen\};", so)
-    check(probes == [("boot-a", "boot_a", "a"), ("boot-b", "boot_b", "b")],
-          "%s: ctnand_slot_order gets the generation of boot-a and boot-b, each at its own offset" % v, probes)
-    check(re.search(r"setenv ctnand_order boot-a boot-b; if test -n \"\$\{ctnand_gen_b\}\"; then "
-                    r"if test -z \"\$\{ctnand_gen_a\}\" \|\| itest\.s \$\{ctnand_gen_b\} -gt "
-                    r"\$\{ctnand_gen_a\}; then setenv ctnand_order boot-b boot-a; fi; fi;", so),
-          "%s: boot-b first only if its generation is valid and boot-a has none or a lower one; "
-          "boot-a first on a tie and when neither has one" % v)
-    pg = env.get("ctnand_probe_gen", "")
-    check(pg.startswith("setenv ctnand_gen; setenv ctnand_str_nand 0; setenv ctnand_str_end 0; ")
-          and "nand read ${ctnand_fit_addr} ${ctnand_probe} 0x2000 && fdt addr -q ${ctnand_fit_addr} &&" in pg,
-          "%s: probe: no generation unless found; reads the header page with bad-block skipping" % v)
-    check("fdt header get ctnand_str_len size_dt_strings && itest ${ctnand_str_len} -le 0x2000;" in pg and
-          "nand read ${ctnand_str_ram} ${ctnand_str_nand} ${ctnand_str_len} &&" in pg,
-          "%s: probe: then only the FDT strings block (at most 8 KiB, 16 KiB with its page offset) per try" % v)
-    step = re.search(r"setexpr ctnand_str_nand \$\{ctnand_str_nand\} \+ (0x[0-9a-f]+); done;", pg)
-    check(step and int(step.group(1), 16) == BLOCK and
-          "setexpr ctnand_str_end ${ctnand_probe_off} + ${ctnand_slot_size};" in pg and
-          "while itest ${ctnand_str_nand} -lt ${ctnand_str_end}; do" in pg,
-          "%s: probe: tries advance by one erase block and start inside the slot" % v)
-    check("fdt get size ctnand_desc / description; then fdt get value ctnand_gen / ctnand,generation; "
-          "setenv ctnand_str_end 0; fi;" in pg,
-          "%s: probe: the strings block counts as found once /description (mandatory in a FIT) resolves; "
-          "then /ctnand,generation, and no further try" % v)
-    check("if test -n \"${ctnand_gen}\" && itest.s ${ctnand_gen} -ge 0x00000000 && "
-          "itest.s ${ctnand_gen} -le 0x0000FFFF; then" in pg and "else setenv ctnand_gen;" in pg,
-          "%s: probe: a generation counts only as one cell 0x00000000 to 0x0000FFFF (else none)" % v)
+    check(sl.startswith("setenv bootargs; "),
+          "%s: ctnand_slots clears bootargs (the FIT DTB has them)" % v, sl[:40])
+    check("run ctnand_select_boot-a ctnand_slot_load; setenv ctnand_gen_a ${ctnand_gen}; "
+          "setenv ctnand_ok_a ${ctnand_ok}; run ctnand_select_boot-b ctnand_slot_load; "
+          "setenv ctnand_gen_b ${ctnand_gen}; setenv ctnand_ok_b ${ctnand_ok}; " in sl,
+          "%s: ctnand_slots reads boot-a, then boot-b, each into its own RAM, before booting either" % v)
+    check("setenv ctnand_order boot-a boot-b; if test ${ctnand_gen_b} -gt ${ctnand_gen_a}; then "
+          "setenv ctnand_order boot-b boot-a; fi; " in sl,
+          "%s: order: boot-b first only if its generation is higher, boot-a on a tie (also 0 and 0)" % v)
+    check(sl.endswith("for ctnand_slot in ${ctnand_order}; do run ctnand_select_${ctnand_slot} "
+                      "ctnand_slot_boot; done; echo ctnand: no bootable FIT slot"),
+          "%s: both slots tried in that order, then the next step" % v, sl[-120:])
+    fits = {x: int(env.get("ctnand_fit_" + x, "0"), 16) for x in "ab"}
+    for x in "ab":
+        check(env.get("ctnand_select_boot-" + x) == "setenv ctnand_part boot-%s; setenv ctnand_addr "
+              "${ctnand_fit_%s}; setenv ctnand_ok ${ctnand_ok_%s}" % (x, x, x) and "boot-" + x in names,
+              "%s: ctnand_select_boot-%s: partition boot-%s, RAM ctnand_fit_%s, its read result" % (v, x, x, x))
+    ld = env.get("ctnand_slot_load", "")
+    check(ld.startswith("setenv ctnand_gen 0x00000000; setenv ctnand_ok; ") and
+          re.search(r"if nand read \$\{ctnand_addr\} \$\{ctnand_part\} 0x2000 && fdt addr \$\{ctnand_addr\} && "
+                    r"fdt header get ctnand_size totalsize && "
+                    r"nand read \$\{ctnand_addr\} \$\{ctnand_part\} \$\{ctnand_size\}; then setenv ctnand_ok 1;", ld),
+          "%s: slot read = header page, size from the FDT header, whole FIT with skip-bad inside the partition; "
+          "ok only if all of it was read" % v)
+    check("if fdt get size ctnand_len / ctnand,generation && itest ${ctnand_len} -eq 4 && "
+          "fdt get value ctnand_val / ctnand,generation && itest.s ${ctnand_val} -ge 0x00000001 && "
+          "itest.s ${ctnand_val} -le 0x0000FFFF; then setenv ctnand_gen ${ctnand_val}; fi;" in ld,
+          "%s: generation = /ctnand,generation of a completely read FIT if 4 bytes and 1 to 0xFFFF, else 0" % v)
     sb = env.get("ctnand_slot_boot", "")
-    check(re.search(r"nand read \$\{ctnand_fit_addr\} \$\{ctnand_slot\} 0x2000 &&\s*fdt addr .*"
-                    r"fdt header get ctnand_fit_size totalsize &&\s*nand read .*\$\{ctnand_fit_size\}; "
-                    r"then bootm \$\{ctnand_fit_addr\}; fi", sb),
-          "%s: slot = read header page, size from FDT header, read with skip-bad, bootm" % v)
+    check(re.fullmatch(r"if test -n \"\$\{ctnand_ok\}\"; then echo [^;]*; bootm \$\{ctnand_addr\}; fi; "
+                       r"echo ctnand: FIT slot \$\{ctnand_part\} failed", sb),
+          "%s: slot boot = bootm from RAM if the slot was read completely, no second NAND read" % v, sb)
     check(env.get("verify", "yes") != "no", "%s: FIT hashes verified (verify not 'no')" % v)
-    fit = int(env.get("ctnand_fit_addr", "0"), 16)
     ram = int(env.get("ramdisk_addr_r", "0"), 16)
-    check(fit >= ram + (64 << 20) and fit + size + 0x4000 <= 0x40000000 + (1 << 30),
-          "%s: FIT buffer (slot size, plus 16 KiB of the probe) clear of kernel/ramdisk, inside 1 GiB" % v,
-          hex(fit))
+    bootm_end = 0x40000000 + int(env.get("bootm_size", "0"), 16)
+    slot = max(sz for n, _, sz, _ in parse_mtdparts(cfg["CONFIG_MTDPARTS_DEFAULT"])[1] if n in ("boot-a", "boot-b"))
+    lo, hi = sorted(fits.values())
+    check(lo >= max(ram + (64 << 20), bootm_end) and lo + slot <= hi and hi + slot <= 0x40000000 + (1 << 30),
+          "%s: the two FIT buffers (%d MiB each) apart, above kernel, ramdisk and bootm_size, inside 1 GiB"
+          % (v, slot >> 20), {x: hex(a) for x, a in fits.items()})
     check(re.search(r"setenv boot_targets mmc0 scsi0 usb0 pxe dhcp;\s*run distro_bootcmd$",
                     env.get("ctnand_rescue", "")),
           "%s: rescue: SD, SATA, USB, PXE, DHCP" % v)
@@ -338,8 +328,8 @@ def check_env(v, env, dup, cfg):
                 used.add(words[0])
             else:
                 other.append("%s: %s" % (k, " ".join(words[:2])))
-    known = {"ctnand_bootcmd", "ctnand_fs", "ctnand_slots", "ctnand_slot_order", "ctnand_probe_gen",
-             "ctnand_slot_boot", "ctnand_rescue", "bootcmd_ubifs0"}
+    known = {"ctnand_bootcmd", "ctnand_fs", "ctnand_slots", "ctnand_select_boot-a", "ctnand_select_boot-b",
+             "ctnand_slot_load", "ctnand_slot_boot", "ctnand_rescue", "bootcmd_ubifs0"}
     check(not other and known <= set(scripts),
           "%s: the %d ctnand scripts use only read-only commands (nand read, fdt addr/header get/get, "
           "ubi part, ...)" % (v, len(scripts)), other or sorted(known - set(scripts)))
@@ -370,15 +360,16 @@ def check_env(v, env, dup, cfg):
 # ctnand.env.
 ENV_BASELINE = "d580237"
 ENV_CHANGES = {
-    "ctnand_slots": "changed: runs ctnand_slot_order, then tries the slots in ${ctnand_order}, "
-                    "no longer always boot-a, boot-b",
-    "ctnand_slot_order": "new: the generation of boot-a and boot-b; boot-b first if it is valid and boot-a "
-                         "has none or a lower one, else boot-a first",
-    "ctnand_probe_gen": "new: /ctnand,generation of one slot from its header page and FDT strings block, "
-                        "with bad-block skipping, not the whole image",
-    "ctnand_boot_a_off": "new: NAND offset of boot-a; the probe reads inside the slot by offset",
-    "ctnand_boot_b_off": "new: NAND offset of boot-b",
-    "ctnand_slot_size": "new: size of a slot; no try of the probe starts beyond it",
+    "ctnand_slots": "changed: reads both slots first, then boots them from RAM, the one with the higher "
+                    "generation first (boot-a on a tie); no longer boot-a, then boot-b",
+    "ctnand_slot_load": "new: reads one slot completely into its RAM; ok and generation as in the contract "
+                        "(4 bytes, 1 to 0xFFFF, whole FIT readable; else 0)",
+    "ctnand_slot_boot": "changed: bootm from RAM if the slot was read completely; no NAND read of its own",
+    "ctnand_select_boot-a": "new: partition, RAM and read result of boot-a for the two scripts above",
+    "ctnand_select_boot-b": "new: the same for boot-b",
+    "ctnand_fit_a": "new: RAM of the FIT of boot-a (0x50000000, as ctnand_fit_addr before)",
+    "ctnand_fit_b": "new: RAM of the FIT of boot-b, 64 MiB above",
+    "ctnand_fit_addr": "removed: one buffer for both slots, replaced by ctnand_fit_a and ctnand_fit_b",
 }
 
 
@@ -395,7 +386,7 @@ def check_env_diff(v, env, show):
         print("env-diff %s -> this build (%s):" % (ENV_BASELINE, v))
         for k in changed:
             sign = "+" if k not in old else "-" if k not in env else "~"
-            print("  %s %-18s %s" % (sign, k, ENV_CHANGES.get(k, "NOT EXPLAINED")))
+            print("  %s %-20s %s" % (sign, k, ENV_CHANGES.get(k, "NOT EXPLAINED")))
 
 
 # ---- DTB -------------------------------------------------------------------
