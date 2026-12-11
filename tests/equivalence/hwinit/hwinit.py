@@ -815,7 +815,7 @@ def check_sizes(rep, pfiles, nfiles, pcfg, ncfg):
                'identical' if hdr_same else 'DIFFERENT', ne['spl_sig'], ne['spl_ver'], ne['dt_name'], ne['length']))
     if not hdr_same:
         it.worse(UNEXP)
-    it.add('- SPL grows by %d B (P2 + CRC32: crc32 table 1 KiB, crc32_wd, header/data CRC; P14: 72 B), %d B below SPL_MAX_SIZE.' % (
+    it.add('- SPL grows by %d B (P2 + CRC32: crc32 table 1 KiB, crc32_wd, header/data CRC; P14: the reader fix), %d B below SPL_MAX_SIZE.' % (
         ns - ps, as_int(ncfg['SPL_MAX_SIZE']) - ns))
     it.worse(EXP)
     it.summary = 'SPL %d -> %d B of %d B; eGON 0x%x both, checksums ok; u-boot.img %d -> %d B of %d B' % (

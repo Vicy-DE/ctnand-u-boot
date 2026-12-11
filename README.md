@@ -19,8 +19,10 @@ in that repository. The flash layout and the device-tree overlay come from
 [ctnand-dt](https://github.com/Vicy-DE/ctnand-dt), the read-retry patch (P6)
 from [ctnand-readretry](https://github.com/Vicy-DE/ctnand-readretry).
 
-**Status:** everything is built and tested off-hardware, in the U-Boot
-sandbox and in QEMU. **Nothing has run on a board yet.** What only hardware
+**Status:** everything is built and tested off-hardware: in the U-Boot
+sandbox, in QEMU, and by comparison with the U-Boot that boots these boards
+today ([tests/equivalence](tests/equivalence/README.md)). **Nothing has run
+on a board yet.** What only hardware
 can show is listed under [Hardware-only](#hardware-only); the plan for it is
 [BENCH-TEST.md](BENCH-TEST.md).
 
@@ -29,15 +31,20 @@ can show is listed under [Hardware-only](#hardware-only); the plan for it is
 ```
 make fetch     # pinned inputs into dl/ (about 75 MB, sha256-checked)
 make build     # the four board variants into out/<variant>/ (about 1 min)
-make test      # all variants + every off-hardware test (about 2 min)
+make test      # all variants + every off-hardware test (about 4 min)
 ```
+
+`make equivalence` runs only the two comparisons with the proven boot chain,
+and `make rig` builds the QEMU rig that one of the tests needs (see
+[Tests](#tests)).
 
 or directly `./fetch.sh`, `./build.sh`, `tests/run-all.sh`; each has `--help`.
 
 Host requirements (package names of Debian and Ubuntu): `build-essential`,
 `gcc-arm-linux-gnueabihf`, `bison`, `flex`, `libssl-dev`, `python3`, `git`,
-`curl`, `bzip2`, `perl`; for the tests also `device-tree-compiler` and
-`cpio`, and optionally `qemu-system-arm`. This list is what the build host
+`curl`, `bzip2`, `perl`; for the tests also `device-tree-compiler`, `cpio`,
+`patch` and `zlib1g-dev`, and optionally `qemu-system-arm` (with `fakeroot`,
+`xz-utils` and `dpkg` for `make rig`). This list is what the build host
 of this work had; it was not checked on a minimal system. The tests run Debian's amd64
 `mkfs.ubifs`, so they need an x86-64 host (or `MKFS_UBIFS`/`UBINIZE` pointing
 to mtd-utils 2.x with zstd). Nothing needs root, and nothing touches a
@@ -52,6 +59,7 @@ device.
 | `inputs.lock`, `fetch.sh` | Pinned external inputs and their download |
 | `build.sh` | Reproducible build of all variants |
 | `tests/` | Off-hardware tests; `tests/run-all.sh` runs all of them |
+| `tests/equivalence/` | The two comparisons with the proven boot chain: on-flash page format, hardware init |
 | `BENCH-TEST.md` | Hardware test plan |
 | `dl/`, `build/`, `out/`, `tests/work/` | Generated; not in git; delete freely |
 
@@ -65,15 +73,20 @@ Base series (`patches/series`), in every variant:
 | ID | Patch | What it does | Origin | Tested off-hardware |
 |---|---|---|---|---|
 | P1 | `0001-ARM-dts-sun7i-cubietruck-enable-NAND-for-U-Boot` | NAND controller on, ECC 40 bit/1024 B as in Linux, `nand-on-flash-bbt` | new | static (DTB checked) |
-| P2 | `0002-spl-nand-check-the-data-CRC-of-each-U-Boot-copy` | SPL checks the data CRC of each U-Boot copy and falls back to the second | new | build and size only; **hardware** |
-| P3 | `0003-sunxi-add-a-NAND-boot-environment-for-the-Cubietruck` | `board/sunxi/ctnand.env`: the boot flow below | new | sandbox |
-| P4 | `0004-mtd-rawnand-add-a-read-only-mode-for-the-on-flash-BB` | `CONFIG_NAND_BBT_READONLY`: never create or write the bad-block table | new | sandbox (4 scenarios, writes trapped) |
-| P8 | `0005-fs-ubifs-add-zstd-decompression` | UBIFS zstd nodes | backport, v2024.10 | sandbox (images from Debian's `mkfs.ubifs` and from Linux) |
-| P10 | `0006-boot-pxe-optionally-skip-labels-with-an-unusable-DTB` | `CONFIG_PXE_STRICT_FDT`: a label whose DTB or overlay fails is skipped | new | sandbox |
-| P11 | `0007-fs-ubifs-fix-a-double-free-on-unmount` | `ubifsumount` after any file access freed the volume twice | backport, v2024.10 | sandbox (crashed without it) |
-| P11 | `0008-fs-ubifs-put-the-inodes-that-the-U-Boot-wrappers-get` | inode leaks on lookup and mount | backport, v2024.10 | sandbox |
-| P12 | `0009-boot-pxe-honour-the-prompt-keyword` | extlinux `prompt 0` was ignored | backport, v2023.04 | sandbox (`serial-noise`) |
-| P13 | `0010-tools-sunxi-spl-image-builder-make-the-boot0-filler-` | host tool: deterministic filler with `SOURCE_DATE_EPOCH` | new | reproducibility test |
+| P14 | `0002-mtd-rawnand-sunxi_spl-fix-the-seed-period-after-a-re` | SPL NAND reader: an uncorrectable page no longer leaves a wrong randomizer seed period behind, which made the second U-Boot copy unreadable or hung the SPL | new; the bug is also in mainline | `equivalence/format` R2 (the reader's code on a controller model); **hardware** |
+| P2 | `0003-spl-nand-check-the-data-CRC-of-each-U-Boot-copy` | SPL checks the data CRC of each U-Boot copy and falls back to the second | new | build and size; its logic re-implemented in `equivalence/format`; **hardware** |
+| P3 | `0004-sunxi-add-a-NAND-boot-environment-for-the-Cubietruck` | `board/sunxi/ctnand.env`: the boot flow below | new | sandbox |
+| P4 | `0005-mtd-rawnand-add-a-read-only-mode-for-the-on-flash-BB` | `CONFIG_NAND_BBT_READONLY`: never create or write the bad-block table | new | sandbox (4 scenarios, writes trapped) |
+| P8 | `0006-fs-ubifs-add-zstd-decompression` | UBIFS zstd nodes | backport, v2024.10 | sandbox (images from Debian's `mkfs.ubifs` and from Linux) |
+| P10 | `0007-boot-pxe-optionally-skip-labels-with-an-unusable-DTB` | `CONFIG_PXE_STRICT_FDT`: a label whose DTB or overlay fails is skipped | new | sandbox |
+| P11 | `0008-fs-ubifs-fix-a-double-free-on-unmount` | `ubifsumount` after any file access freed the volume twice | backport, v2024.10 | sandbox (crashed without it) |
+| P11 | `0009-fs-ubifs-put-the-inodes-that-the-U-Boot-wrappers-get` | inode leaks on lookup and mount | backport, v2024.10 | sandbox |
+| P12 | `0010-boot-pxe-honour-the-prompt-keyword` | extlinux `prompt 0` was ignored | backport, v2023.04 | sandbox (`serial-noise`) |
+| P13 | `0011-tools-sunxi-spl-image-builder-make-the-boot0-filler-` | host tool: deterministic filler with `SOURCE_DATE_EPOCH` | new | reproducibility test |
+
+The table is in series order. P14 stands before P2 because P2's fallback
+needs a reader that still works after a read error in the first copy; as a
+fix of existing code it is also the patch to send upstream first.
 
 Applied after the base series, depending on the variant:
 
@@ -90,7 +103,7 @@ mode) was dropped by the design. An older boot chain for this board patched
 `check-static.py` verifies that no patch touches the function.
 
 The backports name their upstream commits. `tests/check-patches.sh` runs
-U-Boot's `checkpatch.pl` (strict, U-Boot rules) on all 19 patches: no errors,
+U-Boot's `checkpatch.pl` (strict, U-Boot rules) on all 20 patches: no errors,
 no checks, and six warnings that the script lists with their reasons. The
 patches carry no `Signed-off-by`; add yours before sending one upstream.
 
@@ -113,11 +126,12 @@ when it could not boot.
 
 After that U-Boot stops at the prompt and resets the board after 120 s.
 
-Before it, the SPL (P2): U-Boot copy A in block 4; on a read error, a bad
-header or a bad data CRC, copy B in block 6.
+Before it, the SPL (P2, P14): U-Boot copy A in block 4; on a read error, a
+bad header or a bad data CRC, copy B in block 6.
 
 | Failure | Result | Scenario that shows it |
 |---|---|---|
+| U-Boot copy A erased, without a valid header, or with a page that ECC cannot correct | copy B (SPL) | equivalence/format `E4`, `R2` (the SPL reader on a controller model; not on hardware) |
 | kernel, initrd or DTB of the default label unreadable or missing | next label (`l1`) | sandbox `kernel-l0-unreadable`, `initrd-l0-unreadable`, `dtb-l0-missing` |
 | overlay missing (all labels), or all kernels unreadable | slot A | `overlay-missing`, `both-kernels-unreadable` |
 | `extlinux.conf` missing | slot A | `extlinux-missing` |
@@ -211,13 +225,19 @@ Sizes with gcc 15.2:
 
 | | Size | Limit | Free |
 |---|---|---|---|
-| SPL `u-boot-spl.bin` (`ctnand-t3`: 22 816 B) | 22 904 B | 24 480 B (`SPL_MAX_SIZE`) | 1 576 B |
+| SPL `u-boot-spl.bin` (`ctnand-bc`: 22 984 B, `ctnand-t3`: 22 888 B) | 22 976 B | 24 480 B (`SPL_MAX_SIZE`) | 1 504 B |
 | `u-boot.img`, `ctnand` | 799 596 B | 2 088 960 B (one block minus one page) | 61 % |
-| `u-boot.img`, `ctnand-rr` | 802 492 B | | |
-| `u-boot.img`, `ctnand-bc` | 803 636 B | | |
+| `u-boot.img`, `ctnand-rr` | 802 628 B | | |
+| `u-boot.img`, `ctnand-bc` | 803 772 B | | |
 
-`build.sh` and `tests/check-static.py` fail when a limit is exceeded. P2 is
-the only patch in the SPL and costs 112 B. If a later compiler eats the
+`build.sh` and `tests/check-static.py` fail when a limit is exceeded. P2 and
+P14 are the only patches in the SPL and cost 112 B and 72 B.
+
+The SPL's size has a second limit, which no build step checks. Until DRAM
+is up, its stack lies in the SRAM directly above its image, and a longer
+image leaves less of it. `tests/check-static.py` computes the worst-case
+stack of that phase from the SPL ELF (464 B) and fails when less than 512 B
+would stay free; the margin is 784 B (776 B for `ctnand-bc`). If a later compiler eats the
 SPL's reserve, two config switches give it back; they are measured but not
 applied, because they change SPL code that only hardware can test:
 `CONFIG_DYNAMIC_CRC_TABLE=y` (−924 B, the CRC table moves to BSS) and
@@ -274,7 +294,8 @@ program or erase. None occurred.
 
 `inputs.lock` pins every external input by sha256: the U-Boot 2023.01
 release tarball, P6 and the layout files at fixed commits of their
-repositories, and three Debian packages used only by the tests. `fetch.sh`
+repositories, and, used only by the tests, three Debian packages and the
+Linux v6.12 and Allwinner BSP NAND driver sources. `fetch.sh`
 downloads them into `dl/`; `build.sh` checks the hashes again and uses no
 network.
 
@@ -299,18 +320,20 @@ the build directory in the debug information, and `pristine` has no P13.
 ## Tests
 
 `tests/run-all.sh` builds all variants and runs everything below. It takes
-about 2 minutes on a 16-thread machine. A fresh clone gives the same result
+about 4 minutes on a 16-thread machine. A fresh clone gives the same result
 after `make fetch`.
 
 | Test | What | Result |
 |---|---|---|
 | build | six variants; every fragment line in `.config`; size limits | PASS |
 | `check-reproducible.sh` | second build in another directory | PASS, 8 outputs identical |
-| `check-patches.sh` | U-Boot's `checkpatch.pl` on every patch | PASS, 19 patches |
-| `check-static.py` | partitions against `layout.json`, all `ro`, bad-block table blocks uncovered; config assertions; boot order and fallbacks of the default environment, no write command in it; U-Boot's DTB; image headers, CRCs and sizes; every patch in a series, authorship, SPDX tags; `MANIFEST` hashes; license | PASS, 402 checks |
+| `check-patches.sh` | U-Boot's `checkpatch.pl` on every patch | PASS, 20 patches |
+| `check-static.py` | partitions against `layout.json`, all `ro`, bad-block table blocks uncovered; config assertions; boot order and fallbacks of the default environment, no write command in it; U-Boot's DTB; image headers, CRCs and sizes; the SPL's SRAM stack margin (at least 512 B); every patch in a series, authorship, SPDX tags; `MANIFEST` hashes; license | PASS, 433 checks |
 | `check-warnings.py` | every compiler warning also occurs in the unpatched tree with the same config; none in files the patches touch in the sandbox build | PASS, 0 new |
 | `tests/sandbox/` | the U-Boot sandbox with the base series, running the unchanged default environment of the ARM build on an emulated NAND with the chip's ID and geometry (8 GiB sparse image). UBIFS from Debian's `mkfs.ubifs` 2.3.0 with zstd; a real Debian armmp zImage, the Cubietruck DTB and the ctnand overlay; FIT slots made with the tree's `mkimage` | PASS, 29 of 29 scenarios |
 | `tests/linux-ubifs/` | QEMU: Debian's 6.12 kernel writes the root UBIFS through mlcguard on a simulated MLC NAND (3904 blocks): clean install, upgrade followed by a reset, and power cuts at 5 upper-page and 5 lower-page positions of the upgrade (the last upper-page position lies after its end). Each flash image is then booted by this U-Boot | PASS, 12 of 12 |
+| `tests/equivalence/format/` | the drivers' own code (SPL reader with P14, U-Boot, Linux 6.12, the BSP driver, the image builder) on one register-level model of the NAND controller: can the boot ROM, the SPL, U-Boot and Linux read what the new stack writes; ECC limits; the SPL's fallback to copy B | PASS: 28 rows, 0 FAIL (3 differ from the BSP format without effect) |
+| `tests/equivalence/hwinit/` | configuration, device tree and machine code of the SPL and U-Boot against the U-Boot that boots the boards today, function by function | PASS: no unexpected difference; DRAM, clock, PMIC, UART and pinmux code identical |
 
 The emulator sits below the unmodified raw NAND core, so `nand_base`,
 `nand_bbt` with P4, the `nand` command, mtdparts, UBI and UBIFS run as on the
@@ -321,9 +344,17 @@ and that they are intact and belong together.
 
 `tests/linux-ubifs` needs the ctnand QEMU rig: a `vmlinuz` and an
 `initrd.img` with Debian's kernel modules plus `simmlc.ko` and `mlcguard.ko`.
-The rig and mlcguard are not published yet. Until they are, this one test is
-**skipped** (and reported as skipped) unless `QEMU_RIG` points to a rig
-directory; everything else runs from a fresh clone.
+`make rig` builds it from the public
+[ctnand-qemu-rig](https://github.com/Vicy-DE/ctnand-qemu-rig) at a pinned
+commit into `dl/ctnand-qemu-rig` (about 20 MB of further downloads, 1 to 2
+minutes); the modules are only ever loaded inside QEMU. Without a rig (or
+`QEMU_RIG` pointing to one) this one test is **skipped** and reported as
+skipped; everything else runs from a fresh clone.
+
+The two equivalence tests compare with the boot chain that is proven on the
+boards. Its binaries are not public; what a fresh clone reproduces instead,
+and what it skips, is in
+[tests/equivalence/README.md](tests/equivalence/README.md).
 
 ### Hardware-only
 
@@ -331,8 +362,10 @@ Not covered by any test here:
 
 - the sunxi NAND controller driver, its BCH engine and the scrambler; the
   emulator stores plain data, and only the DTB's ECC settings are checked;
-- the SPL: loading by the BROM, the SPL NAND reader, P2's fallback (bench
-  tests T2, T3, T10);
+- the SPL: loading by the BROM, the SPL NAND reader, the fallback of P2
+  and P14 (bench tests T2, T3, T10); `tests/equivalence` runs the reader's
+  code on a model of the controller and compares the hardware init with the
+  proven SPL, which narrows this but does not replace the bench;
 - FEL, DRAM and PMIC setup, and whether the AXP209 registers keep the boot
   counter across a reset (T7);
 - read-retry (P6) on the chip (T7b, T17);
@@ -402,6 +435,16 @@ This U-Boot relies on the following, which the installed system must provide.
 9. **An erased `rootfs`** makes UBI log one line per block (about 3 900,
    roughly 15 s at 115200 baud) before the attach fails. This only happens
    on a board without UBI.
+
+10. **The SPL's NAND reader broke the fallback it is meant to serve
+    (P14).** After a page that ECC cannot correct, `nand_read_buffer()`
+    kept a shortened randomizer seed period, or one of 0. The second U-Boot
+    copy was then read with wrong seeds, or the SPL hung in a division by
+    zero. One worn page in copy A was enough. The code is the same in
+    mainline U-Boot. Found by `tests/equivalence/format` (item R2).
+11. **The SPL's stack sits above its image** until DRAM is up. P2 and P14
+    cut the static margin from 2332 B to 784 B; `check-static.py` now fails
+    below 512 B.
 
 ## Changing a patch
 
