@@ -1,0 +1,169 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 21:30:00 +0100
+Subject: [PATCH] sandbox: TEST ONLY: AXP209 data buffer for the boot counter
+
+Not for any board. Let the AXP209 boot counter
+(drivers/bootcount/bootcount_axp209.c, CONFIG_BOOTCOUNT_AXP209) build
+in the sandbox and run there unchanged: the sunxi PMIC bus helpers
+pmic_bus_init/read/write/setbits/clrbits for the sandbox, with the 256
+registers of the PMIC in the host file "axp209.regs" in the current
+directory.
+
+The file outlives each run of the sandbox as the PMIC's registers
+outlive a SoC reset, so a series of runs is a series of resets, and a
+test can clear the count register between runs as the booted system
+does (i2cset -f -y 0 0x34 0x04 0). A missing file reads as all zero, a
+PMIC that lost its power. Every write is reported as "ctsim-pmic: ...".
+---
+ arch/sandbox/cpu/Makefile                |  1 +
+ arch/sandbox/cpu/pmic_bus.c              | 89 ++++++++++++++++++++++++
+ arch/sandbox/include/asm/arch/pmic_bus.h | 17 +++++
+ drivers/bootcount/Kconfig                |  2 +-
+ 4 files changed, 108 insertions(+), 1 deletion(-)
+ create mode 100644 arch/sandbox/cpu/pmic_bus.c
+ create mode 100644 arch/sandbox/include/asm/arch/pmic_bus.h
+
+diff --git a/arch/sandbox/cpu/Makefile b/arch/sandbox/cpu/Makefile
+index 7c5c52652f5cc2dfcf80efa7857920fc8867d808..67144765ee0a20009047d3ab3ac7f4e5f98473d6 100644
+--- a/arch/sandbox/cpu/Makefile
++++ b/arch/sandbox/cpu/Makefile
+@@ -10,6 +10,7 @@ extra-y	:= start.o os.o
+ extra-$(CONFIG_SANDBOX_SDL)    += sdl.o
+ obj-$(CONFIG_SPL_BUILD)	+= spl.o
+ obj-$(CONFIG_ETH_SANDBOX_RAW)	+= eth-raw-os.o
++obj-$(CONFIG_BOOTCOUNT_AXP209)	+= pmic_bus.o
+ 
+ # os.c is build in the system environment, so needs standard includes
+ # CFLAGS_REMOVE_os.o cannot be used to drop header include path
+diff --git a/arch/sandbox/cpu/pmic_bus.c b/arch/sandbox/cpu/pmic_bus.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..1150ba3b7b1a5f1918410923bb686b19197eaa7c
+--- /dev/null
++++ b/arch/sandbox/cpu/pmic_bus.c
+@@ -0,0 +1,89 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * TEST ONLY: the sunxi PMIC bus helpers for the sandbox, with the
++ * registers of an AXP209 in a host file.
++ *
++ * The 256 registers live in the file "axp209.regs" in the current
++ * directory. Like the PMIC, which keeps its registers across a SoC
++ * reset, the file outlives each run of the sandbox, so a series of runs
++ * is a series of resets. A missing file reads as all zero: a PMIC that
++ * lost its power. Every write is reported as "ctsim-pmic: ...".
++ */
++
++#include <common.h>
++#include <os.h>
++#include <asm/arch/pmic_bus.h>
++
++#define REGS_FILE	"axp209.regs"
++#define REGS		256
++
++static void regs_load(u8 *regs)
++{
++	int fd;
++
++	memset(regs, 0, REGS);
++	fd = os_open(REGS_FILE, OS_O_RDONLY);
++	if (fd < 0)
++		return;
++	if (os_read(fd, regs, REGS) != REGS)
++		memset(regs, 0, REGS);
++	os_close(fd);
++}
++
++static int regs_save(const u8 *regs)
++{
++	int fd, ret = 0;
++
++	fd = os_open(REGS_FILE, OS_O_WRONLY | OS_O_CREAT);
++	if (fd < 0)
++		return -EIO;
++	if (os_write(fd, regs, REGS) != REGS)
++		ret = -EIO;
++	os_close(fd);
++
++	return ret;
++}
++
++int pmic_bus_init(void)
++{
++	return 0;
++}
++
++int pmic_bus_read(u8 reg, u8 *data)
++{
++	u8 regs[REGS];
++
++	regs_load(regs);
++	*data = regs[reg];
++
++	return 0;
++}
++
++int pmic_bus_write(u8 reg, u8 data)
++{
++	u8 regs[REGS];
++
++	regs_load(regs);
++	regs[reg] = data;
++	printf("ctsim-pmic: AXP209 register 0x%02x = 0x%02x\n", reg, data);
++
++	return regs_save(regs);
++}
++
++int pmic_bus_setbits(u8 reg, u8 bits)
++{
++	u8 val;
++
++	pmic_bus_read(reg, &val);
++
++	return pmic_bus_write(reg, val | bits);
++}
++
++int pmic_bus_clrbits(u8 reg, u8 bits)
++{
++	u8 val;
++
++	pmic_bus_read(reg, &val);
++
++	return pmic_bus_write(reg, val & ~bits);
++}
+diff --git a/arch/sandbox/include/asm/arch/pmic_bus.h b/arch/sandbox/include/asm/arch/pmic_bus.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d096376a6965d9ba1b63d36cedf0ed02e955f2e0
+--- /dev/null
++++ b/arch/sandbox/include/asm/arch/pmic_bus.h
+@@ -0,0 +1,17 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++/*
++ * TEST ONLY: the sunxi PMIC bus helpers for the sandbox, so that
++ * drivers/bootcount/bootcount_axp209.c builds and runs unchanged.
++ * See arch/sandbox/cpu/pmic_bus.c.
++ */
++
++#ifndef _SANDBOX_PMIC_BUS_H
++#define _SANDBOX_PMIC_BUS_H
++
++int pmic_bus_init(void);
++int pmic_bus_read(u8 reg, u8 *data);
++int pmic_bus_write(u8 reg, u8 data);
++int pmic_bus_setbits(u8 reg, u8 bits);
++int pmic_bus_clrbits(u8 reg, u8 bits);
++
++#endif
+diff --git a/drivers/bootcount/Kconfig b/drivers/bootcount/Kconfig
+index f24f124b5858020f98e2a357eb2f63fe2f2ecb7e..28778399aad5c9789d495bb8dba4d92cd5c6c318 100644
+--- a/drivers/bootcount/Kconfig
++++ b/drivers/bootcount/Kconfig
+@@ -93,7 +93,7 @@ config BOOTCOUNT_AT91
+ 
+ config BOOTCOUNT_AXP209
+ 	bool "Boot counter in the data buffer of an AXP209 PMIC"
+-	depends on AXP209_POWER
++	depends on AXP209_POWER || SANDBOX
+ 	help
+ 	  Keep the boot counter in two of the twelve data buffer registers
+ 	  (0x04-0x0f) of the AXP209 PMIC: one for the count, the next one

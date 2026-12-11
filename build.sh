@@ -62,15 +62,17 @@ log() { echo "build.sh: $*"; }
 # name : defconfig : patch stacks after the base series : extra fragments
 # A stack is a directory of patches/ with a series file. "P6" is the
 # read-retry patch, "P6?" the same if the file exists. NONE: no patch at all.
-VARIANTS_BOARD="ctnand ctnand-rr ctnand-bc ctnand-t3"
-VARIANTS_ALL="$VARIANTS_BOARD sandbox pristine"
+VARIANTS_BOARD="ctnand ctnand-rr ctnand-bc ctnand-rr-bc ctnand-t3"
+VARIANTS_ALL="$VARIANTS_BOARD sandbox sandbox-rr-bc pristine"
 variant_spec() {
 	case $1 in
 	ctnand)    echo "Cubietruck_defconfig::" ;;
 	ctnand-rr) echo "Cubietruck_defconfig:P6:" ;;
 	ctnand-bc) echo "Cubietruck_defconfig:P6? bootcount:ctnand-bootcount.config" ;;
+	ctnand-rr-bc) echo "Cubietruck_defconfig:P6 bootcount:ctnand-bootcount.config" ;;
 	ctnand-t3) echo "Cubietruck_defconfig:P6? spl-test:ctnand-t3-test.config" ;;
 	sandbox)   echo "sandbox_defconfig:sandbox:sandbox-ctnand.config" ;;
+	sandbox-rr-bc) echo "sandbox_defconfig:P6 bootcount sandbox sandbox-bc:sandbox-ctnand.config sandbox-rr-bc.config" ;;
 	pristine)  echo "Cubietruck_defconfig:NONE:" ;;
 	*) return 1 ;;
 	esac
@@ -80,13 +82,17 @@ variant_about() {
 	ctnand)    echo "production image, base series without P6" ;;
 	ctnand-rr) echo "production image, base series + P6 read-retry" ;;
 	ctnand-bc) echo "base [+ P6] + boot counter P9 (optional feature)" ;;
+	ctnand-rr-bc) echo "base + P6 read-retry + P9 boot counter: the shipped default" ;;
 	ctnand-t3) echo "base [+ P6] + P5: TEST SPL that loads U-Boot from NAND when FEL-started (bench T3 only)" ;;
 	sandbox)   echo "host sandbox build with a NAND emulator, for tests/ only" ;;
+	sandbox-rr-bc) echo "sandbox with P6, P9 and an emulated AXP209 data buffer, for tests/ only" ;;
 	pristine)  echo "unpatched tree, same fragments: warning baseline for tests/" ;;
 	esac
 }
 
 have_p6() { [ -f "$P6" ]; }
+
+is_sandbox() { case $1 in sandbox*) return 0 ;; *) return 1 ;; esac; }
 
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 
@@ -215,9 +221,10 @@ build_variant() { # variant jobs
 			esac
 		done
 	fi
-	if [ "$v" = sandbox ]; then
+	if is_sandbox "$v"; then
 		# boot-logic symbols are compared with ctnand.config by tests/
-		flist=("$LAYOUT" "$CONFIGS/$frags")
+		flist=("$LAYOUT")
+		for f in $frags; do flist+=("$CONFIGS/$f"); done
 	else
 		flist=("$CONFIGS/ctnand.config" "$LAYOUT")
 		for f in $frags; do flist+=("$CONFIGS/$f"); done
@@ -253,7 +260,7 @@ build_variant() { # variant jobs
 
 	# configure
 	local -a mk=(make -C "$src")
-	[ "$v" = sandbox ] || mk+=(CROSS_COMPILE="$CROSS_COMPILE")
+	is_sandbox "$v" || mk+=(CROSS_COMPILE="$CROSS_COMPILE")
 	"${mk[@]}" -s "$defconfig" >/dev/null
 	(cd "$src" && ./scripts/kconfig/merge_config.sh -m .config "${flist[@]}" >"$src/merge.log" 2>&1) \
 		|| { cat "$src/merge.log"; die "$v: merge_config failed"; }
@@ -267,7 +274,7 @@ build_variant() { # variant jobs
 	local binman=0
 	if python3 -c 'import libfdt' 2>/dev/null; then binman=1; fi
 	local -a targets
-	if [ "$v" = sandbox ]; then
+	if is_sandbox "$v"; then
 		targets=(u-boot u-boot.dtb)
 	else
 		targets=(u-boot.img u-boot-dtb.bin spl/sunxi-spl.bin spl/sunxi-spl-with-ecc.bin u-boot-initial-env)
@@ -275,7 +282,7 @@ build_variant() { # variant jobs
 	fi
 	local -a mkargs=(LOCALVERSION="-ctnand-$id" KBUILD_BUILD_USER=ctnand KBUILD_BUILD_HOST=build)
 	[ "$binman" = 1 ] || mkargs+=(CONFIG_PYLIBFDT=)
-	[ "$v" != sandbox ] || mkargs+=(NO_SDL=1)
+	! is_sandbox "$v" || mkargs+=(NO_SDL=1)
 	log "$v: make ${targets[*]}  (LOCALVERSION=-ctnand-$id, -j$jobs)"
 	if ! "${mk[@]}" "${mkargs[@]}" -j"$jobs" "${targets[@]}" > "$src/build.log" 2>&1; then
 		tail -n 40 "$src/build.log"
@@ -289,7 +296,7 @@ build_variant() { # variant jobs
 	"${mk[@]}" -s savedefconfig >/dev/null && cp "$src/defconfig" "$out/defconfig"
 
 	case $v in
-	sandbox)
+	sandbox*)
 		# mkimage of the same tree builds the FIT images of the tests
 		cp "$src/u-boot" "$src/u-boot.dtb" "$src/tools/mkimage" "$out/" ;;
 	pristine)
@@ -351,7 +358,7 @@ manifest() { # variant src out id with_p6
 		echo "version        2023.01-ctnand-$id"
 		echo "layout         $(sed -n 's/.*layout "\([^"]*\)".*/\1/p' "$LAYOUT" | head -n1)"
 		echo "source_date    $SOURCE_DATE_EPOCH"
-		if [ "$v" = sandbox ]; then echo "compiler       $(gcc --version | head -n1)"
+		if is_sandbox "$v"; then echo "compiler       $(gcc --version | head -n1)"
 		else echo "compiler       $("${CROSS_COMPILE}gcc" --version | head -n1)"; fi
 		echo "read_retry     $([ "$with_p6" = 1 ] && echo "yes (P6)" || echo no)"
 		if [ -f "$out/.sizes" ]; then
@@ -389,10 +396,10 @@ for arg; do
 	-h|--help) usage; exit 0 ;;
 	--list)
 		for v in $VARIANTS_ALL; do
-			printf '%-10s %s\n' "$v" "$(variant_about "$v")"
+			printf '%-14s %s\n' "$v" "$(variant_about "$v")"
 		done
 		if have_p6; then echo "P6: $P6"
-		else echo "P6: not present ($P6); ctnand-rr is skipped"; fi
+		else echo "P6: not present ($P6); ctnand-rr, ctnand-rr-bc and sandbox-rr-bc are skipped"; fi
 		exit 0 ;;
 	--all) read -r -a variants <<<"$VARIANTS_ALL" ;;
 	-*) usage >&2; exit 2 ;;
@@ -408,11 +415,11 @@ check_tools
 check_inputs
 todo=()
 for v in "${variants[@]}"; do
-	if [ "$v" = ctnand-rr ] && ! have_p6; then
-		log "skip ctnand-rr: P6 not present ($P6)"
+	if [[ $(variant_spec "$v") =~ :P6[[:space:]:] ]] && ! have_p6; then
+		log "skip $v: P6 not present ($P6)"
 		continue
 	fi
-	if [ "$v" != sandbox ]; then
+	if ! is_sandbox "$v"; then
 		command -v "${CROSS_COMPILE}gcc" >/dev/null || die "cross compiler ${CROSS_COMPILE}gcc not found"
 	fi
 	todo+=("$v")

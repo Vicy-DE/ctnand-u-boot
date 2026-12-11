@@ -1,0 +1,5 @@
+# TEST ONLY, variant sandbox-rr-bc: the AXP209 boot counter of P9 (patches/bootcount/)
+# on an emulated PMIC data buffer, so that tests/sandbox/bootcount.py runs P9's
+# code across simulated resets. Applied after P6, bootcount/series and
+# sandbox/series. Never part of a board build.
+0001-sandbox-TEST-ONLY-AXP209-data-buffer-for-the-boot-co.patch

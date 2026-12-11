@@ -7,27 +7,31 @@ With CONFIG_BOOTCOUNT_LIMIT, altbootcmd runs instead of bootcmd after
 more than CONFIG_BOOTCOUNT_BOOTLIMIT starts without a completed boot.
 It tries, in this order:
 
- 1. the FIT slots, the one with the higher generation first, which
+ 1. a FEL script, only on a FEL boot that supplied one (bootcmd_fel),
+    as bootcmd does: a FEL boot is deliberate (bench, recovery, an
+    installer from RAM) and must not be overridden by a counter that a
+    crash loop left above the limit;
+ 2. the FIT slots, the one with the higher generation first, which
     hold the last kernels that completed a boot and do not depend on
     UBI or UBIFS; this also covers a U-Boot that crashes or hangs
     while reading a damaged filesystem;
- 2. the previous kernel from /boot/extlinux/extlinux-prev.conf;
- 3. the normal /boot/extlinux/extlinux.conf;
- 4. removable media and network.
+ 3. the previous kernel from /boot/extlinux/extlinux-prev.conf;
+ 4. the normal /boot/extlinux/extlinux.conf;
+ 5. removable media and network.
 
-Steps 2 and 3 use one UBI attach and one UBIFS mount. Running the
+Steps 3 and 4 use one UBI attach and one UBIFS mount. Running the
 normal filesystem step once per file name would unmount and mount
 again in between (about 1000 page reads), and after a failed attach it
 would scan all 3904 blocks a second time with the same result.
 ---
- board/sunxi/ctnand.env | 36 ++++++++++++++++++++++++++++++++++++
- 1 file changed, 36 insertions(+)
+ board/sunxi/ctnand.env | 40 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 40 insertions(+)
 
 diff --git a/board/sunxi/ctnand.env b/board/sunxi/ctnand.env
-index 0102ef7458514ce529755a16fdaebcf18b095be0..57f24ad5f4e115061a7dc0f1c81dc20d32e4071a 100644
+index 0102ef7458514ce529755a16fdaebcf18b095be0..416dd7102ae860319a1707d7088fb23ae9ecfd42 100644
 --- a/board/sunxi/ctnand.env
 +++ b/board/sunxi/ctnand.env
-@@ -127,3 +127,39 @@ ctnand_rescue=
+@@ -127,3 +127,43 @@ ctnand_rescue=
  	echo ctnand: trying removable media and network;
  	setenv boot_targets mmc0 scsi0 usb0 pxe dhcp;
  	run distro_bootcmd
@@ -35,17 +39,21 @@ index 0102ef7458514ce529755a16fdaebcf18b095be0..57f24ad5f4e115061a7dc0f1c81dc20d
 +#ifdef CONFIG_BOOTCOUNT_LIMIT
 +/*
 + * Run instead of bootcmd after more than CONFIG_BOOTCOUNT_BOOTLIMIT starts
-+ * without a completed boot (the booted system resets the counter). The
-+ * FIT slots hold the last kernels that completed a boot and do not depend
-+ * on UBI or UBIFS, so they come first, the newest one first (ctnand_slots):
-+ * this also covers a U-Boot that crashes or hangs while reading a damaged
-+ * UBIFS. Then the previous kernel from extlinux-prev.conf, then the normal
-+ * extlinux.conf, then the rescue media.
++ * without a completed boot (the booted system resets the counter). A FEL
++ * script comes first, as in bootcmd: a FEL boot is deliberate (bench,
++ * recovery, installer), and a counter that a crash loop left above the
++ * limit must not override it; bootcmd_fel does nothing on other boots.
++ * Then the FIT slots: they hold the last kernels that completed a boot and
++ * do not depend on UBI or UBIFS, so they come before the filesystem, the
++ * newest one first (ctnand_slots); this also covers a U-Boot that crashes
++ * or hangs while reading a damaged UBIFS. Then the previous kernel from
++ * extlinux-prev.conf, then the normal extlinux.conf, then the rescue media.
 + */
 +altbootcmd=
-+	echo ctnand: boot limit reached, trying the FIT slots first;
++	echo ctnand: boot limit reached, trying a FEL script and the FIT slots first;
++	run bootcmd_fel;
 +	run ctnand_slots;
-+	setenv boot_targets fel ubifs0alt;
++	setenv boot_targets ubifs0alt;
 +	run distro_bootcmd;
 +	run ctnand_rescue
 +
