@@ -192,8 +192,8 @@ def test_normal_format():
     # parameters
     mode_l = (lx[1] >> 12) & 0xf
     params = [
-        ('seed', 'random_seed[page %% 128] (_cal_random_seed, page in block)',
-         'page_seeds[page %% min(256,128)] (sunxi_nfc_randomizer_state, absolute page)',
+        ('seed', 'random_seed[page % 128] (_cal_random_seed, page in block)',
+         'page_seeds[page % min(256,128)] (sunxi_nfc_randomizer_state, absolute page)',
          'same: 256 pages/block is a multiple of 128'),
         ('ECC', 'mode %d = %d bit, 1024 B (nand_id.c:%d EccMode of %s)' %
          (BSP_ROW['EccMode'], STRENGTHS[BSP_ROW['EccMode']], BSP_ROW_LINE, BSP_ROW_NAME),

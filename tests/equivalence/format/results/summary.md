@@ -31,4 +31,4 @@
 | R4 | Linux self-read t/t+1; erased page with bitflips seen by U-Boot | yes | PASS | n/a | Linux (ok, detected, silent): {40: (8, 0, 0), 41: (0, 8, 0)}; erased page with n flips in one step -> U-Boot (n, ret, reads as ff): [(8, 0, True), (40, 0, True), (41, -74, False)] (nand_check_erased_ecc_chunk threshold = strength) |
 | R5 | boot0 (builder image) at the BROM read set-up (BCH 64, seed 0x4a80, NFC_SEQ) | yes | PASS | n/a | (ok, detected, silent) per 24 pages of a copy, by bitflips per page: {0: (24, 0, 0), 64: (24, 0, 0), 65: (0, 24, 0), 72: (0, 24, 0)}. A failing copy makes the BROM try the next block (4 copies). Note: the BSP reader PHY_SimpleRead_1K reports failure from 60 corrected bits on, because it re-reads without the randomizer when _check_ecc() returns ECC_LIMIT |
 
-28 rows, 1 FAIL; run time 4 s
+28 rows, 1 FAIL; run time 3 s
