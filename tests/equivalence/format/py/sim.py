@@ -7,7 +7,7 @@ import random
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAGE, OOB, RAW, PPB = 8192, 640, 8832, 256
 
-_lib = C.CDLL(os.path.join(HERE, 'work', 'libctnandsim.so'))
+_lib = C.CDLL(os.environ.get('CTNAND_SIM_LIB', os.path.join(HERE, 'work', 'libctnandsim.so')))
 _u8p = C.POINTER(C.c_uint8)
 
 

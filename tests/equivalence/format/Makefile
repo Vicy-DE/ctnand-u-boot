@@ -37,7 +37,7 @@ all: run
 run: build
 	python3 $(HERE)/py/run_tests.py
 
-build: $(W)/libctnandsim.so $(W)/sunxi-spl-image-builder
+build: $(W)/libctnandsim.so $(W)/libctnandsim-splfix.so $(W)/sunxi-spl-image-builder
 
 # ---- pristine U-Boot 2023.01 (sha256 from inputs.lock) + P13 ----
 $(U)/.stamp: $(UBOOT_TAR) $(PATCHES)/0010-tools-sunxi-spl-image-builder-make-the-boot0-filler-.patch
@@ -169,6 +169,19 @@ $(O)/brom.o: csrc/glue_brom.c csrc/nfcsim.h
 	$(CC) $(CFLAGS) -c -o $@ csrc/glue_brom.c
 
 $(W)/libctnandsim.so: $(O)/nfcsim.o $(O)/bch.o $(O)/spl.o $(O)/uboot.o $(O)/linux.o $(O)/bsp.o $(O)/brom.o
+	$(CC) -shared -o $@ $^ -lz
+
+# the same library with the candidate SPL fix of fix/ (item R2-fix only)
+SPLFIX := fix/0001-mtd-rawnand-sunxi_nand_spl-keep-the-seed-period-after-a-read-error.patch
+$(O)/spl-fix.o: csrc/glue_spl.c csrc/shim_spl/common.h $(U)/.stamp $(SPLFIX)
+	@mkdir -p $(O) $(W)/splfix/drivers/mtd/nand/raw
+	cp $(U)/drivers/mtd/nand/raw/sunxi_nand_spl.c $(W)/splfix/drivers/mtd/nand/raw/
+	cd $(W)/splfix && patch -p1 -s < $(HERE)/$(SPLFIX)
+	$(CC) $(CFLAGS) -Icsrc/shim_spl -c -o $(O)/sunxi_nand_spl-fix.o $(W)/splfix/drivers/mtd/nand/raw/sunxi_nand_spl.c
+	ld -r -o $@ $(O)/sunxi_nand_spl-fix.o $(O)/glue_spl.o
+	objcopy --keep-global-symbol=spl_boot --keep-global-symbol=spl_load_raw $@
+
+$(W)/libctnandsim-splfix.so: $(O)/nfcsim.o $(O)/bch.o $(O)/spl-fix.o $(O)/uboot.o $(O)/linux.o $(O)/bsp.o $(O)/brom.o
 	$(CC) -shared -o $@ $^ -lz
 
 # the host tool exactly as tools/Makefile builds it (bch.o + the builder)

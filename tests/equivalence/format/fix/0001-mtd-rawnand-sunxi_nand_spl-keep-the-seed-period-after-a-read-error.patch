@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 12:00:00 +0100
+Subject: [PATCH] mtd: rawnand: sunxi_nand_spl: keep the seed period after a
+ read error
+
+CANDIDATE FIX, found by tests/equivalence/format (item R2); it is not in
+the ctnand patch series and has only run on the NFC model.
+
+When a page cannot be corrected, nand_read_buffer() guesses that the
+randomizer seed period (conf->nseeds) is shorter than assumed, sets it
+to page % nseeds and reads the page again. If that read fails too, the
+shortened period stays in the static configuration. The next
+nand_spl_load_image() call, for the redundant U-Boot copy, then reads
+with wrong seeds, and as soon as page % nseeds is 0 the period becomes
+0 and "page % conf->nseeds" divides by zero (hang() in __div0 on ARM).
+A page index that is a multiple of the period divides by zero at once.
+
+Restore the period when the retry fails as well, and do not retry with
+a period of 0.
+---
+ drivers/mtd/nand/raw/sunxi_nand_spl.c | 22 ++++++++++++++--------
+ 1 file changed, 14 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/mtd/nand/raw/sunxi_nand_spl.c b/drivers/mtd/nand/raw/sunxi_nand_spl.c
+--- a/drivers/mtd/nand/raw/sunxi_nand_spl.c
++++ b/drivers/mtd/nand/raw/sunxi_nand_spl.c
+@@ -495,23 +495,29 @@
+ 		 */
+ 		if (ret < 0 && conf->randomize) {
+ 			int cur_seed = page % conf->nseeds;
++			int nseeds = conf->nseeds;
+ 
+ 			/*
+-			 * We already tried all the seed values => we are
+-			 * facing a real corruption.
++			 * We already tried all the seed values, or there is no
++			 * shorter seed period left => we are facing a real
++			 * corruption.
+ 			 */
+-			if (cur_seed < first_seed)
++			if (cur_seed < first_seed || !cur_seed)
+ 				return -EIO;
+ 
+ 			/* Try to adjust ->nseeds and read the page again... */
+ 			conf->nseeds = cur_seed;
+ 
+-			if (nand_change_column(0))
+-				return -EIO;
+-
+-			/* ... it still fails => it's a real corruption. */
+-			if (nand_read_page(conf, offs, dest, conf->page_size))
++			/*
++			 * ... it still fails => it's a real corruption. Keep the
++			 * seed period that worked so far: the configuration is
++			 * reused for the next read (a redundant copy).
++			 */
++			if (nand_change_column(0) ||
++			    nand_read_page(conf, offs, dest, conf->page_size)) {
++				conf->nseeds = nseeds;
+ 				return -EIO;
++			}
+ 		} else if (ret && conf->randomize) {
+ 			memset(dest, 0xff, conf->page_size);
+ 		}
+-- 
+2.47.0

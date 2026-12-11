@@ -9,6 +9,7 @@ Classes: PASS, DIFFERENT-BUT-FUNCTIONAL, FAIL; INFO rows only report.
 Output: a line per comparison on stdout, results/summary.md (table) and
 results/details.txt (evidence).
 """
+import json
 import os
 import random
 import subprocess
@@ -642,17 +643,11 @@ def test_robustness():
         'PASS' if ok40 else 'FAIL', 'n/a', 'copy A loaded and CRC-verified (%s)' % l)
 
     # SPL: one uncorrectable step in copy A
-    out = []
-    for k in (0, 1, 5, 50, 97):
-        init_all()
-        write_linux_file(4, image)
-        write_linux_file(6, image)
-        sim.inject(4 * PPB + k, 48, rng, steps=[3])
-        r, img, l = sim.spl_boot()
-        out.append((k, r, img == image, l))
-        log('  SPL, 48 bitflips in step 3 of copy A page %d: copy %d match %s; %s' % (k, r, img == image, l))
+    out = r2_scenarios(rng)
     ok = all(r == 1 and m for k, r, m, l in out)
     failed = [k for k, r, m, l in out if not (r == 1 and m)]
+    for k, r, m, l in out:
+        log('  SPL, 48 bitflips in step 3 of copy A page %d: copy %d match %s; %s' % (k, r, m, l))
     row('R2', 'SPL: uncorrectable step in copy A must fall back to copy B (P2)', 'yes',
         'PASS' if ok else 'FAIL', 'n/a',
         'page of copy A with 48 flips (k = page index): %s. %s' % (
@@ -660,9 +655,20 @@ def test_robustness():
                       ('crash' if r == -101 else 'no copy')) for k, r, m, l in out),
             '' if ok else 'Cause in sunxi_nand_spl.c nand_read_buffer(): after a failing page of copy A '
             'it sets conf->nseeds = page %% nseeds and keeps it (static conf), so copy B is read with a '
-            'wrong seed period; at the next mismatch nseeds becomes 0 and "page %% conf->nseeds" divides '
-            'by zero (SIGFPE here; on the A20 SPL, built -march=armv7-a with the private libgcc, '
+            'wrong seed period; when page %% nseeds is 0 the period becomes 0 and "page %% conf->nseeds" '
+            'divides by zero (SIGFPE here; on the A20 SPL, built -march=armv7-a with the private libgcc, '
             '__aeabi_idivmod -> __div0() -> hang()). Copy B is never booted for k=%s' % failed))
+
+    env = dict(os.environ, CTNAND_SIM_LIB=os.path.join(WORK, 'libctnandsim-splfix.so'))
+    js = subprocess.run([sys.executable, os.path.abspath(__file__), '--r2-json'], env=env,
+                        capture_output=True, text=True, check=True).stdout
+    fx = json.loads(js)
+    okf = all(r == 1 and m for k, r, m, l in fx)
+    for k, r, m, l in fx:
+        log('  with fix/: SPL, copy A page %d: copy %d match %s; %s' % (k, r, m, l))
+    row('R2-fix', 'same scenarios with the candidate fix in fix/ (not a ctnand patch)', 'n/a',
+        'INFO', 'n/a', '%s: %s' % ('copy B boots in every case' if okf else 'still failing',
+                                   ', '.join('k=%d: copy %s' % (k, 'B' if r == 1 else r) for k, r, m, l in fx)))
 
     # U-Boot: t and t+1.. on Linux pages, silent miscorrection count
     init_all()
@@ -744,6 +750,19 @@ def test_robustness():
         'without the randomizer when _check_ecc() returns ECC_LIMIT' % res_b)
 
 
+def r2_scenarios(rng):
+    image = uboot_img()
+    out = []
+    for k in (0, 1, 5, 50, 97):
+        init_all()
+        write_linux_file(4, image)
+        write_linux_file(6, image)
+        sim.inject(4 * PPB + k, 48, rng, steps=[3])
+        r, img, l = sim.spl_boot()
+        out.append((k, r, img == image, l))
+    return out
+
+
 # ================================================================== report
 
 def main():
@@ -769,4 +788,7 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--r2-json']:
+        print(json.dumps(r2_scenarios(random.Random(0x5EED))))
+        sys.exit(0)
     sys.exit(main())
