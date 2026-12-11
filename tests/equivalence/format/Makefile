@@ -173,7 +173,7 @@ $(W)/libctnandsim.so: $(O)/nfcsim.o $(O)/bch.o $(O)/spl.o $(O)/uboot.o $(O)/linu
 
 # the same library with the candidate SPL fix of fix/ (item R2-fix only)
 SPLFIX := fix/0001-mtd-rawnand-sunxi_nand_spl-keep-the-seed-period-after-a-read-error.patch
-$(O)/spl-fix.o: csrc/glue_spl.c csrc/shim_spl/common.h $(U)/.stamp $(SPLFIX)
+$(O)/spl-fix.o: $(O)/spl.o $(U)/.stamp $(SPLFIX)
 	@mkdir -p $(O) $(W)/splfix/drivers/mtd/nand/raw
 	cp $(U)/drivers/mtd/nand/raw/sunxi_nand_spl.c $(W)/splfix/drivers/mtd/nand/raw/
 	cd $(W)/splfix && patch -p1 -s < $(HERE)/$(SPLFIX)
