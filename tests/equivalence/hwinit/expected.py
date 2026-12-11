@@ -83,9 +83,10 @@ DEFINES = {
 # (node path, property): (proven, new) as dtc text; None = absent
 DTB = {
     ('/soc/nand-controller@1c03000/nand@0', 'nand-ecc-strength'):
-        (None, '<0x28>', 'P1', 'BCH 40 bit, as Linux writes the UBI partition'),
+        (None, '<0x28>', 'P1', 'BCH 40 bit, as Linux writes the UBI partition; '
+         'the value the proven U-Boot took implicitly from nand_ids.c'),
     ('/soc/nand-controller@1c03000/nand@0', 'nand-ecc-step-size'):
-        (None, '<0x400>', 'P1', '1024-byte ECC steps, as Linux'),
+        (None, '<0x400>', 'P1', '1024-byte ECC steps, as Linux; the proven implicit value'),
     ('/soc/nand-controller@1c03000/nand@0', 'nand-on-flash-bbt'):
         (None, '', 'P1', "use Linux's bad-block table (with P4 read-only)"),
 }

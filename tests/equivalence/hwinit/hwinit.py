@@ -352,7 +352,21 @@ def dt_cat(path):
     return next(c for c, rx in DT_CATS if re.search(rx, path))
 
 
-def check_dtb(rep, pdtb, ndtb, pcfg, ncfg, work):
+def implicit_ecc(tree):
+    """ECC that U-Boot proper's sunxi_nand uses for the Hynix H27UCG8T2ATR
+    when the DT names none: the nand_ids.c entry, via sunxi_nand_ecc_init()."""
+    ids = open(os.path.join(tree, 'drivers/mtd/nand/raw/nand_ids.c')).read()
+    drv = open(os.path.join(tree, 'drivers/mtd/nand/raw/sunxi_nand.c')).read()
+    m = re.search(r'"H27UCG8T2ATR-BC[^"]*",\s*\{ \.id = \{0xad, 0xde, 0x94, 0xda, 0x74, 0xc4\} \},'
+                  r'[^}]*?NAND_ECC_INFO\((\d+), SZ_(\d+)K\)', ids)
+    fallback = re.search(r'if \(!ecc->size\) \{\s*ecc->size = nand->ecc_step_ds;\s*'
+                         r'ecc->strength = nand->ecc_strength_ds;', drv)
+    if m and fallback:
+        return int(m.group(1)), int(m.group(2)) * 1024
+    return None
+
+
+def check_dtb(rep, pdtb, ndtb, pcfg, ncfg, work, ptree=None):
     it = rep.item('D1', 'U-Boot control device tree (appended to u-boot-dtb.bin)')
     po, pp = fdt_flatten(rd(pdtb))
     no, np_ = fdt_flatten(rd(ndtb))
@@ -396,6 +410,15 @@ def check_dtb(rep, pdtb, ndtb, pcfg, ncfg, work):
     for node, prop, va, vb, st, why in rows:
         it.add('- %s `%s` `%s`: proven %s, new %s — %s' % (
             st, node, prop, '(absent)' if va is None else '`%s`' % va, '(absent)' if vb is None else '`%s`' % vb, why))
+    ecc = implicit_ecc(ptree) if ptree else None
+    if ecc:
+        it.add('- ECC in effect: the proven U-Boot proper had no ECC properties, so sunxi_nand_ecc_init() took the '
+               'nand_ids.c entry of the H27UCG8T2ATR-BC (ad de 94 da 74 c4): %d bit per %d B. The new properties '
+               'state the same %d/%d, so the ECC setting of U-Boot proper is unchanged; '
+               'nand-on-flash-bbt is the functional change (bad-block table, with P4 read-only).' % (
+                   ecc[0], ecc[1], ecc[0], ecc[1]))
+        if ecc != (40, 1024):
+            it.worse(UNEXP)
     spl_dt = pcfg.get('SPL_OF_CONTROL'), ncfg.get('SPL_OF_CONTROL')
     it.add('- The SPL has no device tree (CONFIG_SPL_OF_CONTROL proven %s, new %s): '
            'SPL hardware init depends only on .config and code.' % (fmt(spl_dt[0]), fmt(spl_dt[1])))
@@ -702,7 +725,20 @@ def check_nand_loader(rep, pelf, nelf, pcfg, ncfg, spl_res, ptree, ntree, imgs):
     it.add('| block 6 bad as well | — | "SPL: failed to boot from all boot devices", hang (the proven end state) |')
     it.summary = ('copy A 0x800000 (block 4) in both, same reader code; new: copy B 0xc00000 (block 6), header+data CRC per copy, '
                   'no raw-image fallback (P2)')
+    # the element loader of proven spl_nand_load_image (after nand_init and
+    # spl_get_load_buffer) against new spl_nand_load_copy, offsets removed
+    import difflib
+    strip = lambda t: [re.sub(r'^\+[0-9a-f]+ \d ', '', l) for l in t.splitlines()]
+    core = '\n'.join(difflib.unified_diff(strip(la), strip(func_text(nelf, 'spl_nand_load_copy') or ''),
+                                          'proven spl_nand_load_image', 'new spl_nand_load_copy',
+                                          lineterm='', n=40))
+    it.add()
+    it.add('- The copy loader of the new SPL (`spl_nand_load_copy`) is the proven `spl_nand_load_image` body '
+           '(nand_get_mtd, 64-byte header read, magic check, spl_load_legacy_img with spl_nand_legacy_read, '
+           'same struct offsets) plus `dcrc_length = 0` on entry and the crc32_wd check at the end: '
+           'nand-loader.txt shows the instruction diff.')
     rep.detail('nand-loader.txt', '\n\n'.join([
+        '# proven spl_nand_load_image vs new spl_nand_load_copy (instructions, offsets removed)\n' + core,
         '# proven spl_nand_load_image\n' + la,
         '# new spl_nand_load_image\n' + (func_text(nelf, 'spl_nand_load_image') or ''),
         '# new spl_nand_load_copy\n' + (func_text(nelf, 'spl_nand_load_copy') or ''),
@@ -915,7 +951,7 @@ def main():
     pcfg, ncfg = parse_config(os.path.join(T, '.config')), parse_config(os.path.join(N, '.config'))
     check_config(rep, pcfg, ncfg)
     check_defines(rep, T, N, pcfg, ncfg)
-    check_dtb(rep, os.path.join(T, 'dts/dt.dtb'), os.path.join(O, 'u-boot.dtb'), pcfg, ncfg, a.work)
+    check_dtb(rep, os.path.join(T, 'dts/dt.dtb'), os.path.join(O, 'u-boot.dtb'), pcfg, ncfg, a.work, T)
     pspl, nspl = elfcmp.Elf(os.path.join(T, 'spl/u-boot-spl'), T), elfcmp.Elf(os.path.join(N, 'spl/u-boot-spl'), N)
     _it, spl_res = check_spl_code(rep, pspl, nspl)
     stack_check(rep, pspl, nspl, pcfg, ncfg)

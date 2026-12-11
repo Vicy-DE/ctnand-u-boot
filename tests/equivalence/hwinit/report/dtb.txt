@@ -4,11 +4,11 @@
 EXPECTED-DIFF    /soc/nand-controller@1c03000/nand@0 : nand-ecc-step-size
     proven: None
     new:    <0x400>
-    P1: 1024-byte ECC steps, as Linux
+    P1: 1024-byte ECC steps, as Linux; the proven implicit value
 EXPECTED-DIFF    /soc/nand-controller@1c03000/nand@0 : nand-ecc-strength
     proven: None
     new:    <0x28>
-    P1: BCH 40 bit, as Linux writes the UBI partition
+    P1: BCH 40 bit, as Linux writes the UBI partition; the value the proven U-Boot took implicitly from nand_ids.c
 EXPECTED-DIFF    /soc/nand-controller@1c03000/nand@0 : nand-on-flash-bbt
     proven: None
     new:    
