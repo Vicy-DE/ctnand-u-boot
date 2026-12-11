@@ -1,2 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# work/: left by older versions of this test, which built here
 work/
 __pycache__/

@@ -1,9 +1,10 @@
+SPDX-License-Identifier: GPL-2.0+
+
 The three source files in which the proven ct4 U-Boot differs from the pristine
 U-Boot v2023.01 release: a build-host stub (no swig for pylibfdt), the ct3
 nand_block_checkbad() bypass that P4 of the ctnand series replaces, and the
 NAND controller node that P1 replaces. Kept for tests/equivalence/hwinit,
 which rebuilds the proven U-Boot from it; not part of the ctnand series.
-SPDX-License-Identifier: GPL-2.0+
 ---
 --- a/scripts/dtc/pylibfdt/Makefile
 +++ b/scripts/dtc/pylibfdt/Makefile
