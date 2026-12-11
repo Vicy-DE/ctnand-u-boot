@@ -7,8 +7,8 @@ with multiplicity) must also occur in out/pristine, the unpatched tree
 built by build.sh with the same configuration fragments. build.sh removes
 the build directory from the messages.
 
-sandbox (test build, no unpatched baseline): no warning in a file that any
-patch in patches/ touches.
+sandbox and sandbox-rr-bc (test builds, no unpatched baseline): no warning
+in a file that any patch in patches/ touches.
 """
 
 import collections
@@ -45,21 +45,23 @@ def main():
     base = warnings("pristine")
     for d in sorted(glob.glob(os.path.join(OUT, "*/warnings.txt"))):
         v = os.path.basename(os.path.dirname(d))
-        if v in ("pristine", "sandbox"):
+        if v == "pristine" or v.startswith("sandbox"):
             continue
         new = warnings(v) - base
         gone = base - warnings(v)
-        print("%s  %-10s %d warnings, %d new, %d fewer than pristine" %
+        print("%s  %-13s %d warnings, %d new, %d fewer than pristine" %
               ("PASS" if not new else "FAIL", v, sum(warnings(v).values()),
                sum(new.values()), sum(gone.values())))
         for w, n in new.items():
             print("        new (%dx): %s" % (n, w))
         rc |= bool(new)
-    if os.path.exists(os.path.join(OUT, "sandbox/warnings.txt")):
-        mine = touched_files()
-        hits = [w for w in warnings("sandbox") if w.split(":", 1)[0] in mine]
-        print("%s  sandbox    no warning in the %d files the patches touch" %
-              ("PASS" if not hits else "FAIL", len(mine)))
+    mine = touched_files()
+    for v in ("sandbox", "sandbox-rr-bc"):
+        if not os.path.exists(os.path.join(OUT, v, "warnings.txt")):
+            continue
+        hits = [w for w in warnings(v) if w.split(":", 1)[0] in mine]
+        print("%s  %-13s no warning in the %d files the patches touch" %
+              ("PASS" if not hits else "FAIL", v, len(mine)))
         for w in hits:
             print("        " + w)
         rc |= bool(hits)

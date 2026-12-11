@@ -979,6 +979,81 @@ def check_rr(rep, a, nelf_spl, ncfg):
     return it
 
 
+# R2: what P9 may change between ctnand-rr and ctnand-rr-bc. .config: symbol ->
+# reason; machine code: (name, source, status) -> reason. Anything else is
+# UNEXPECTED-DIFF.
+_BC_FRAG = 'configs/ctnand-bootcount.config (P9)'
+_BC_CHOICE = ('shown once BOOTCOUNT_LIMIT is on: the other backends of the choice, the bootcount command and '
+              'the byte order of the generic backend, all unused (not set, or not read by the AXP209 backend)')
+RRBC_CONFIG = dict({s: _BC_FRAG for s in ('BOOTCOUNT_LIMIT', 'BOOTCOUNT_AXP209', 'BOOTCOUNT_AXP209_REG',
+                                          'BOOTCOUNT_BOOTLIMIT')},
+                   **{s: _BC_CHOICE for s in ('BOOTCOUNT_ENV', 'BOOTCOUNT_EXT', 'BOOTCOUNT_GENERIC', 'BOOTCOUNT_I2C',
+                                             'BOOTCOUNT_RAM', 'DM_BOOTCOUNT', 'CMD_BOOTCOUNT', 'SYS_BOOTCOUNT_BE',
+                                             'SYS_BOOTCOUNT_LE')})
+RRBC_SPL = {
+    ('board_init_r', 'common/spl/spl.c', 'CODE'):
+        'U-Boot 2023.01 calls bootcount_inc() here; with BOOTCOUNT_LIMIT but not SPL_BOOTCOUNT_LIMIT, spl.c '
+        'defines bootcount_load() and bootcount_store() empty, so the inlined call leaves one read of gd->flags '
+        '(mov r3, r9; ldr r3, [r3, #4]) and nothing else: no PMIC access, no store. The calls (spl_init, '
+        'timer_init, board_boot_order, the loader loop with the CRC check of P2, jump_to_image_no_args) are '
+        'the same, only rescheduled. After DRAM init, not hardware init (board_init_f is unchanged)',
+}
+_BC_PMIC = ('P9: bootcount_axp209.c reads and writes the AXP209 data buffer (registers 0x04 and 0x05 only) '
+            'through the sunxi PMIC bus helpers, so U-Boot proper now links them; they reach the PMIC through '
+            'the DM AXP driver (PMIC_AXP) on the existing I2C bus. ctnand-rr has them in the SPL only, where '
+            'they set the voltages')
+RRBC_HW = {
+    ('pmic_bus_init', 'arch/arm/mach-sunxi/pmic_bus.c', 'ONLY-B'): _BC_PMIC,
+    ('pmic_bus_read', 'arch/arm/mach-sunxi/pmic_bus.c', 'ONLY-B'): _BC_PMIC,
+    ('pmic_bus_write', 'arch/arm/mach-sunxi/pmic_bus.c', 'ONLY-B'): _BC_PMIC,
+    ('pmic', 'arch/arm/mach-sunxi/pmic_bus.c', 'ONLY-B'): _BC_PMIC,
+    ('needs_init.0', 'arch/arm/mach-sunxi/pmic_bus.c', 'ONLY-B'): _BC_PMIC,
+    ('uclass_get_device_by_driver', 'drivers/core/uclass.c', 'ONLY-B'):
+        'P9: pmic_bus_init() looks up the AXP PMIC device with it (generic driver-model lookup)',
+}
+
+
+def check_rrbc(rep, a):
+    it = rep.item('R2', 'ctnand-rr-bc (the shipped default: P6 + P9) vs ctnand-rr: SPL and hardware init')
+    if not (a.rr_tree and a.rrbc_tree):
+        it.status, it.summary = SKIP, 'no --rr-tree or --rrbc-tree'
+        return it
+    R, B = a.rr_tree, a.rrbc_tree
+    rcfg, bcfg = parse_config(os.path.join(R, '.config')), parse_config(os.path.join(B, '.config'))
+    cd = [x for x in sorted(set(rcfg) | set(bcfg)) if not same_value(rcfg.get(x), bcfg.get(x))]
+    for x in cd:
+        why = RRBC_CONFIG.get(x)
+        it.add('- .config %s `%s` %s -> %s%s' % (EXP if why else UNEXP, x, fmt(rcfg.get(x)), fmt(bcfg.get(x)),
+                                                 ': ' + why if why else ''))
+        it.worse(EXP if why else UNEXP)
+    res = elfcmp.compare(elfcmp.Elf(os.path.join(R, 'spl/u-boot-spl'), R),
+                         elfcmp.Elf(os.path.join(B, 'spl/u-boot-spl'), B), ('ctnand-rr', 'ctnand-rr-bc'))
+    bad = [r for r in res if r.status not in OK_CODE and not (r.name == 'preloader_console_init' and r.status == 'STRINGS')]
+    it.add('- SPL: %d symbols, %d identical, %d relocated only' % (
+        len(res), sum(r.status == 'IDENTICAL' for r in res), sum(r.status == 'RELOC' for r in res)))
+    for r in bad:
+        why = RRBC_SPL.get((r.name, r.src, r.status))
+        it.add('  - %s `%s` (%s, %s)%s' % (EXP if why else UNEXP, r.name, r.src, r.status, ': ' + why if why else ''))
+        it.worse(EXP if why else UNEXP)
+    rp_ = elfcmp.compare(elfcmp.Elf(os.path.join(R, 'u-boot'), R), elfcmp.Elf(os.path.join(B, 'u-boot'), B),
+                         ('ctnand-rr', 'ctnand-rr-bc'))
+    hw = [r for r in rp_ if r.src.startswith(expected.HW_PREFIXES) and r.status not in OK_CODE]
+    it.add('- U-Boot proper, hardware-related files: %d symbols, %d differ' % (
+        sum(r.src.startswith(expected.HW_PREFIXES) for r in rp_), len(hw)))
+    for r in hw:
+        why = RRBC_HW.get((r.name, r.src, r.status))
+        it.add('  - %s `%s` (%s, %s)%s' % (EXP if why else UNEXP, r.name, r.src, r.status, ': ' + why if why else ''))
+        it.worse(EXP if why else UNEXP)
+    other = [r for r in rp_ if not r.src.startswith(expected.HW_PREFIXES) and r.status not in OK_CODE]
+    it.add('- U-Boot proper, other files (not hardware init): %s' % (
+        ', '.join('%s %s' % (r.name, r.status) for r in other) or 'none'))
+    it.summary = ('SPL: %s; U-Boot proper hardware files: %s; P9 adds the boot counter and altbootcmd'
+                  % ('no code difference' if not bad else 'differs in %s only (P9)' % ', '.join(r.name for r in bad),
+                     'identical' if not hw else '%d symbols added by P9 (PMIC bus helpers)' % len(hw))
+                  if it.status in (PASS, EXP) else 'UNEXPECTED differences, see below')
+    return it
+
+
 def check_sensitivity(rep, nelf, mut_tree):
     it = rep.item('T1', 'Sensitivity: the comparison flags a changed DRAM clock and DCDC2 voltage')
     if not mut_tree or not os.path.exists(os.path.join(mut_tree, 'spl/u-boot-spl')):
@@ -1011,6 +1086,7 @@ def main():
     ap.add_argument('--new-out', required=True)
     ap.add_argument('--repo-out')
     ap.add_argument('--rr-tree')
+    ap.add_argument('--rrbc-tree', help='kept build tree of ctnand-rr-bc (R2)')
     ap.add_argument('--mutant-tree', help='new SPL rebuilt with DRAM_CLK and AXP_DCDC2_VOLT changed')
     ap.add_argument('--variant', default='ctnand')
     ap.add_argument('--work', required=True)
@@ -1041,10 +1117,11 @@ def main():
                 {'spl': os.path.join(O, 'u-boot-spl.bin'), 'sunxi': os.path.join(O, 'sunxi-spl.bin'),
                  'img': os.path.join(O, 'u-boot.img')}, pcfg, ncfg)
     check_rr(rep, a, nspl, ncfg)
+    check_rrbc(rep, a)
     check_sensitivity(rep, nspl, a.mutant_tree)
 
     worst = max((i.status for i in rep.items), key=lambda s: RANK[s])
-    order = ['P1', 'P2', 'P3', 'T1', 'C1', 'C2', 'D1', 'M1', 'M2', 'M3', 'L1', 'S1', 'R1']
+    order = ['P1', 'P2', 'P3', 'T1', 'C1', 'C2', 'D1', 'M1', 'M2', 'M3', 'L1', 'S1', 'R1', 'R2']
     rep.items.sort(key=lambda i: order.index(i.ident))
     out = ['# Hardware-init equivalence: proven U-Boot (ct4) vs ctnand U-Boot', '',
            'Generated by `tests/equivalence/hwinit/run.sh`; method and conclusions: README.md.', '']

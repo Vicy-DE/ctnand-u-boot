@@ -47,7 +47,9 @@ import stackdepth  # noqa: E402
 
 BLOCK = 0x200000
 CHIP = 4096 * BLOCK
-PRODUCTION = ("ctnand", "ctnand-rr", "ctnand-bc")
+PRODUCTION = ("ctnand", "ctnand-rr", "ctnand-bc", "ctnand-rr-bc")
+BOOTCOUNT = ("ctnand-bc", "ctnand-rr-bc")           # with P9
+READ_RETRY = ("ctnand-rr", "ctnand-rr-bc")          # P6 required
 
 results = []
 
@@ -167,7 +169,7 @@ def check_config(v, cfg):
         check(cfg.get(sym) == val, "%s: %s=%s %s" % (v, sym, val if val is not None else "(unset)", why),
               "is %r" % cfg.get(sym))
 
-    if v == "sandbox":
+    if v.startswith("sandbox"):
         return
     eq("CONFIG_NAND_BBT_READONLY", "y", "[P4]")
     eq("CONFIG_ENV_IS_NOWHERE", "y")
@@ -181,6 +183,8 @@ def check_config(v, cfg):
     eq("CONFIG_PXE_STRICT_FDT", "y", "[P10]")
     eq("CONFIG_OF_LIBFDT_OVERLAY", "y")
     eq("CONFIG_FIT", "y")
+    eq("CONFIG_LEGACY_IMAGE_FORMAT", "y", "[a FEL boot script is a legacy script image]")
+    eq("CONFIG_CMD_SOURCE", "y", "[FEL boot script]")
     eq("CONFIG_BOOTCOMMAND", "run ctnand_bootcmd")
     eq("CONFIG_ENV_SOURCE_FILE", "ctnand", "[P3]")
     eq("CONFIG_AUTOBOOT_KEYED", "y")
@@ -198,23 +202,33 @@ def check_config(v, cfg):
         check(test == "y", "%s: test SPL switch set (T3 only)" % v)
     else:
         check(test is None, "%s: test SPL switch [P5] not set" % v)
-    if v == "ctnand-bc":
+    if v in BOOTCOUNT:
         eq("CONFIG_BOOTCOUNT_LIMIT", "y", "[P9]")
         eq("CONFIG_BOOTCOUNT_AXP209", "y", "[P9]")
+        eq("CONFIG_BOOTCOUNT_AXP209_REG", "0x04", "[P9, i2cset ... 0x04 0 in Linux]")
+        eq("CONFIG_BOOTCOUNT_BOOTLIMIT", "3", "[P9]")
     elif v in PRODUCTION:
         eq("CONFIG_BOOTCOUNT_LIMIT", None)
+    if v in READ_RETRY:
+        eq("CONFIG_NAND_HYNIX_H27UCG8T2ATR_READ_RETRY", "y", "[P6]")
 
 
 def check_sandbox_parity():
-    sb, prod = os.path.join(OUT, "sandbox/.config"), os.path.join(OUT, "ctnand/.config")
-    if not (os.path.exists(sb) and os.path.exists(prod)):
-        return
-    s, p = kconfig(sb), kconfig(prod)
-    frag = open(os.path.join(UB, "configs/sandbox-ctnand.config")).read()
-    block = frag.split("same as ctnand.config", 1)[1].split("sandbox only", 1)[0]
-    syms = re.findall(r"(CONFIG_\w+)", block) + ["CONFIG_MTDPARTS_DEFAULT", "CONFIG_MTDIDS_DEFAULT"]
-    diff = [x for x in syms if s.get(x) != p.get(x)]
-    check(not diff, "sandbox: boot-logic symbols equal to the ctnand build (%d)" % len(syms), diff)
+    for sbv, armv, extra in (("sandbox", "ctnand", ()),
+                             ("sandbox-rr-bc", "ctnand-rr-bc",
+                              ("CONFIG_BOOTCOUNT_LIMIT", "CONFIG_BOOTCOUNT_AXP209", "CONFIG_BOOTCOUNT_AXP209_REG",
+                               "CONFIG_BOOTCOUNT_BOOTLIMIT", "CONFIG_NAND_HYNIX_H27UCG8T2ATR_READ_RETRY",
+                               "CONFIG_AUTOBOOT_KEYED", "CONFIG_AUTOBOOT_STOP_STR", "CONFIG_AUTOBOOT_KEYED_CTRLC",
+                               "CONFIG_LEGACY_IMAGE_FORMAT"))):
+        sb, prod = os.path.join(OUT, sbv, ".config"), os.path.join(OUT, armv, ".config")
+        if not (os.path.exists(sb) and os.path.exists(prod)):
+            continue
+        s_, p = kconfig(sb), kconfig(prod)
+        frag = open(os.path.join(UB, "configs/sandbox-ctnand.config")).read()
+        block = frag.split("same as ctnand.config", 1)[1].split("sandbox only", 1)[0]
+        syms = re.findall(r"(CONFIG_\w+)", block) + ["CONFIG_MTDPARTS_DEFAULT", "CONFIG_MTDIDS_DEFAULT"] + list(extra)
+        diff = [x for x in syms if s_.get(x) != p.get(x)]
+        check(not diff, "%s: boot-logic symbols equal to the %s build (%d)" % (sbv, armv, len(syms)), diff)
 
 
 # ---- environment ------------------------------------------------------------
@@ -336,11 +350,15 @@ def check_env(v, env, dup, cfg):
     missing = sorted({READONLY_CMDS[c] for c in used if READONLY_CMDS[c] and cfg.get(READONLY_CMDS[c]) != "y"})
     check(not missing, "%s: every command of the ctnand scripts is built in (%s)" % (v, ", ".join(sorted(used))),
           missing)
-    if v == "ctnand-bc":
+    check(env.get("bootcmd_fel") == "if test -n ${fel_booted} && test -n ${fel_scriptaddr}; then "
+          "echo '(FEL boot)'; source ${fel_scriptaddr}; fi" and env.get("scriptaddr") == "0x43100000",
+          "%s: FEL: bootcmd_fel sources the script that sunxi-fel passed (fel_scriptaddr), scriptaddr 0x43100000 "
+          "(README)" % v)
+    if v in BOOTCOUNT:
         alt = [s.strip() for s in env.get("altbootcmd", "").split(";")]
-        check(alt[1:] == ["run ctnand_slots", "setenv boot_targets fel ubifs0alt", "run distro_bootcmd",
-                          "run ctnand_rescue"],
-              "%s: altbootcmd = slots (newest first, ctnand_slots); FEL script and filesystem; rescue" % v, alt)
+        check(alt[1:] == ["run bootcmd_fel", "run ctnand_slots", "setenv boot_targets ubifs0alt",
+                          "run distro_bootcmd", "run ctnand_rescue"],
+              "%s: altbootcmd = FEL script; slots (newest first, ctnand_slots); filesystem; rescue" % v, alt)
         fs = env.get("bootcmd_ubifs0alt", "")
         m = re.match(r"if ubi part (\S+) && ubifsmount ubi0:(\S+); then (.*) ubifsumount; fi$", fs)
         check(m and m.group(1) in names and m.group(2) == "rootfs",
@@ -370,15 +388,18 @@ ENV_CHANGES = {
     "ctnand_fit_a": "new: RAM of the FIT of boot-a (0x50000000, as ctnand_fit_addr before)",
     "ctnand_fit_b": "new: RAM of the FIT of boot-b, 64 MiB above",
     "ctnand_fit_addr": "removed: one buffer for both slots, replaced by ctnand_fit_a and ctnand_fit_b",
+    "altbootcmd": "changed (P9, variants with the boot counter): bootcmd_fel first, so that a FEL boot past the "
+                  "limit runs its script; then the slots; boot_targets without fel",
 }
 
 
 def check_env_diff(v, env, show):
-    base = os.path.join(UB, "tests", "env-baseline", "ctnand-bc" if v == "ctnand-bc" else "ctnand")
+    # ctnand-rr-bc did not exist at the baseline; it has the environment of ctnand-bc
+    base = os.path.join(UB, "tests", "env-baseline", "ctnand-bc" if v in BOOTCOUNT else "ctnand")
     old, _ = env_file(base)
     changed = sorted(k for k in set(old) | set(env) if old.get(k) != env.get(k))
     unexplained = [k for k in changed if k not in ENV_CHANGES]
-    stale = [k for k in ENV_CHANGES if k not in changed]
+    stale = [k for k in ENV_CHANGES if k not in changed and (k in old or k in env)]
     check(not unexplained and not stale,
           "%s: default environment vs %s: %d variables differ, each one explained" % (v, ENV_BASELINE, len(changed)),
           {"unexplained": unexplained, "explained, but equal": stale})
@@ -536,7 +557,7 @@ def main():
         env, dup = env_file(envp) if os.path.exists(envp) else (None, [])
         check_layout(v, cfg, env)
         check_config(v, cfg)
-        if v != "sandbox":
+        if not v.startswith("sandbox"):
             check_env(v, env, dup, cfg)
             check_env_diff(v, env, show=(v == "ctnand"))
             check_dtb(v, d)

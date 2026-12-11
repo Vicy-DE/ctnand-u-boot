@@ -13,7 +13,7 @@ usage: tests/equivalence/hwinit/run.sh [--no-build] [--rebuild] [--record]
 
   1. rebuilds the proven U-Boot from the pristine 2023.01 tarball with
      proven/ct4.config and proven/ct4-sources.patch
-  2. builds ctnand and ctnand-rr with build.sh, KEEP_BUILD=1 (ELFs), and a
+  2. builds ctnand, ctnand-rr and ctnand-rr-bc with build.sh, KEEP_BUILD=1 (ELFs), and a
      ctnand SPL with DRAM_CLK and AXP_DCDC2_VOLT changed (sensitivity check)
   3. runs hwinit.py: REPORT.md, summary.txt and detail files in
      $HWINIT_WORK/report
@@ -41,6 +41,7 @@ Environment:
     PROVEN_SPLIT_SPL  spl-hwinit-nand-2023.bin
   HWINIT_WORK       build and scratch directory  [<repo>/build/equivalence-hwinit]
   VARIANT, RR       variants to compare          [ctnand, ctnand-rr; RR= skips it]
+  RRBC              the shipped variant, compared with RR (R2)  [ctnand-rr-bc; RRBC= skips it]
   DL, OUT           as for build.sh              [dl, out]
   CROSS_COMPILE     [arm-linux-gnueabihf-]
 EOT
@@ -56,6 +57,7 @@ PROVEN_SPLIT_SPL=${PROVEN_SPLIT_SPL:-${P:+$P/scratch/uboot-split/spl-hwinit-nand
 WORK=${HWINIT_WORK:-$UB/build/equivalence-hwinit}
 VARIANT=${VARIANT:-ctnand}
 RR=${RR-ctnand-rr}
+RRBC=${RRBC-ctnand-rr-bc}
 DL=${DL:-$UB/dl}
 OUT=${OUT:-$UB/out}
 export CROSS_COMPILE=${CROSS_COMPILE:-arm-linux-gnueabihf-}
@@ -146,7 +148,7 @@ if [ "$BUILD" != no ] && [ "$(cat "$NB/.hwinit-id" 2>/dev/null)" != "$new_id" ];
 	rm -rf "$NB" "$WORK/mutant"
 fi
 need=()
-for v in "$VARIANT" ${RR:+"$RR"}; do
+for v in "$VARIANT" ${RR:+"$RR"} ${RRBC:+"$RRBC"}; do
 	if [ "$BUILD" = all ] || { [ "$BUILD" = missing ] && [ ! -f "$NB/build/$v/spl/u-boot-spl" ]; }; then
 		need+=("$v")
 	fi
@@ -200,7 +202,7 @@ else
 fi
 inputs=$(cat <<EOT
 repository      $head_id$(git -C "$UB" diff --quiet HEAD -- . ':!tests/equivalence' 2>/dev/null || echo ' (+ local changes)')
-variant         $VARIANT ($(sed -n 's/^version *//p' "$NB/out/$VARIANT/MANIFEST"))${RR:+, $RR}
+variant         $VARIANT ($(sed -n 's/^version *//p' "$NB/out/$VARIANT/MANIFEST"))${RR:+, $RR}${RRBC:+, $RRBC}
 $proven
 proven rebuild  proven/ct4.config $(s16 "$CT4_CONFIG"), proven/ct4-sources.patch $(s16 "$CT4_PATCH") ($(tr '\n' ' ' < "$WORK/proven-modified-sources.txt" | sed 's/ $//'))
 new SPL         sunxi-spl.bin $(s16 "$NB/out/$VARIANT/sunxi-spl.bin"), ELF $(s16 "$NB/build/$VARIANT/spl/u-boot-spl")
@@ -215,7 +217,8 @@ python3 -I "$HERE/hwinit.py" \
 	--proven-tree "$ptree" --proven-img "$pimg" "${archive_args[@]}" \
 	--proven-rebuild "$RB" --proven-modified "$WORK/proven-modified-sources.txt" \
 	--new-tree "$NB/build/$VARIANT" --new-out "$NB/out/$VARIANT" \
-	--repo-out "$OUT/$VARIANT" ${RR:+--rr-tree "$NB/build/$RR"} --mutant-tree "$MUT" --variant "$VARIANT" \
+	--repo-out "$OUT/$VARIANT" ${RR:+--rr-tree "$NB/build/$RR"} ${RRBC:+--rrbc-tree "$NB/build/$RRBC"} \
+	--mutant-tree "$MUT" --variant "$VARIANT" \
 	--work "$WORK/tmp" --report "$REPORT" --inputs "$inputs" || rc=$?
 log "report: $REPORT/REPORT.md"
 if [ "$RECORD" = 1 ]; then

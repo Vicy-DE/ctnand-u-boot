@@ -12,12 +12,16 @@ Builds every variant, then runs every off-hardware test:
 
   build         all variants (./build.sh --all), every fragment line in .config,
                 size limits
-  reproducible  a second build of "ctnand" in another directory is identical
+  reproducible  second builds of "ctnand" and "ctnand-rr-bc" in another
+                directory are identical
   checkpatch    U-Boot's checkpatch.pl on every patch
   static        layout, configuration, default environment, DTB, images,
                 patch and license hygiene
   warnings      no compiler warning that the unpatched tree does not have
   sandbox       boot-flow scenarios in the U-Boot sandbox on an emulated NAND
+  sandbox-rr-bc the same scenarios on the sandbox with P6 and P9, with the
+                environment of the shipped variant ctnand-rr-bc
+  bootcount     the P9 boot counter across simulated resets (with P6), FEL
   linux-ubifs   a root UBIFS written by Linux in QEMU, read by U-Boot; needs
                 qemu-system-arm and the ctnand QEMU rig ("make rig", or
                 $QEMU_RIG), skipped without them
@@ -77,23 +81,26 @@ if [ "$BUILD" = 1 ]; then
 	# the second build for the reproducibility test runs beside the main one
 	repro=$(mktemp -d "${TMPDIR:-/tmp}/ctnand-repro.XXXXXX")
 	trap 'rm -rf "$repro"' EXIT
-	OUT=$repro/out WORK=$repro/build ./build.sh ctnand > "$repro/build.log" 2>&1 &
+	OUT=$repro/out WORK=$repro/build ./build.sh ctnand ctnand-rr-bc > "$repro/build.log" 2>&1 &
 	repro_pid=$!
 	step build ./build.sh --all
 	if wait "$repro_pid"; then
-		step reproducible tests/check-reproducible.sh --compare "$repro/out"
+		step reproducible sh -c 'tests/check-reproducible.sh --compare "$1" ctnand &&
+			tests/check-reproducible.sh --compare "$1" ctnand-rr-bc' sh "$repro/out"
 	else
 		step reproducible tail -n 20 "$repro/build.log"
 		rc=1
 	fi
 else
-	step reproducible tests/check-reproducible.sh
+	step reproducible sh -c 'tests/check-reproducible.sh ctnand && tests/check-reproducible.sh ctnand-rr-bc'
 fi
 step checkpatch tests/check-patches.sh
 step static python3 tests/check-static.py
 step warnings python3 tests/check-warnings.py
 step sandbox-images python3 tests/sandbox/mkimages.py
 step sandbox python3 tests/sandbox/run.py
+step sandbox-rr-bc python3 tests/sandbox/run.py --variant rr-bc
+step bootcount python3 tests/sandbox/bootcount.py
 if [ "$QEMU" = 1 ]; then
 	step linux-ubifs python3 tests/linux-ubifs/linux_ubifs.py
 else
