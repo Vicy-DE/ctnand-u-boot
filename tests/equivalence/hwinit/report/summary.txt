@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 P1   PASS             Which files are the proven ones (binaries that ran on the boards)
 P2   PASS             Proven tree's .config reproduces the proven ELFs (the SPL is older than the .config)
 P3   PASS             The analysed ctnand ELFs are those of the shipped out/ctnand binaries

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 ### env_get_location (board/sunxi/board.c) CODE
 first difference: size 28 -> 10 bytes, 13 -> 5 instructions/words
 --- proven

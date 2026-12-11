@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # spl/u-boot.cfg: 17 non-Kconfig defines
 same             CONFIG_BOARDDIR board/sunxi
 same             CONFIG_EXTRA_ENV_SETTINGS CONSOLE_ENV_SETTINGS MEM_LAYOUT_ENV_SETTINGS MEM_LAYOUT_ENV_EXTRA_SETTINGS DFU_A

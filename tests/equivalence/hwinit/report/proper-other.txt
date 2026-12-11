@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # U-Boot proper, other files: differences with attribution (INFO)
 
 ONLY-B   current_mtd_partnum                      -                                        no line info (compiler/linker object)

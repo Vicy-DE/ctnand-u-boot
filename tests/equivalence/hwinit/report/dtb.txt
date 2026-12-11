@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # control DTB, proven vs new
 
 ## per node and property

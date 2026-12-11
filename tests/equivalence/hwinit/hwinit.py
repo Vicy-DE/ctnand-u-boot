@@ -64,8 +64,10 @@ class Report:
         return it
 
     def detail(self, name, text):
+        tag = 'SPDX-License-Identifier: GPL-2.0-or-later'
+        head = '<!-- %s -->\n' % tag if name.endswith('.md') else '# %s\n' % tag
         with open(os.path.join(self.outdir, name), 'w') as f:
-            f.write(text.rstrip('\n') + '\n')
+            f.write(head + text.rstrip('\n') + '\n')
 
 
 # ---- binary formats -----------------------------------------------------------

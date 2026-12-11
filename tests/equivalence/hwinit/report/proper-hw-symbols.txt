@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # U-Boot proper, hardware-related files (expected.HW_PREFIXES)
 
 IDENTICAL  PASS             func   arm_init_before_mmu                      arch/arm/cpu/armv7/cache_v7.c         

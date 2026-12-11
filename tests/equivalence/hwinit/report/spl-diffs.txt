@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 ### board_init_r (common/spl/spl.c) CODE
 first difference: size 224 -> 244 bytes, 80 -> 91 instructions/words
 --- proven

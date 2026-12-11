@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # SPL: every function and object (IDENTICAL = same bytes; RELOC = same
 # instructions, only addresses of referenced symbols differ)
 

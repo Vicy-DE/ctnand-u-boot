@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # proven spl_nand_load_image vs new spl_nand_load_copy (instructions, offsets removed)
 --- proven spl_nand_load_image
 +++ new spl_nand_load_copy

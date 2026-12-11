@@ -135,6 +135,7 @@ python3 -I "$HERE/hwinit.py" \
 	--proven-rebuild "$RB" --proven-modified "$WORK/proven-modified-sources.txt" --new-tree "$NB/build/$VARIANT" --new-out "$NB/out/$VARIANT" \
 	--repo-out "$UB/out/$VARIANT" ${RR:+--rr-tree "$NB/build/$RR"} --variant "$VARIANT" \
 	--work "$WORK/tmp" --report "$HERE/report" --inputs "$inputs" || rc=$?
+[ -s "$HERE/report/runs.log" ] || printf '# SPDX-License-Identifier: GPL-2.0-or-later\n# every run of run.sh: time (UTC), repository HEAD, overall result\n' > "$HERE/report/runs.log"
 printf '%s  %s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(git -C "$UB" rev-parse --short HEAD 2>/dev/null || echo '?')" \
 	"$(tail -n1 "$HERE/report/summary.txt")" >> "$HERE/report/runs.log"
 log "report: $(rel "$HERE/report/REPORT.md")"
