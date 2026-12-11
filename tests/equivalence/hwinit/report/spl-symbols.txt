@@ -1,0 +1,273 @@
+# SPL: every function and object (IDENTICAL = same bytes; RELOC = same
+# instructions, only addresses of referenced symbols differ)
+
+IDENTICAL  PASS             object _ctype                                   -                                    other / no line info 
+IDENTICAL  PASS             func   lowlevel_init                            -                                    other / no line info 
+IDENTICAL  PASS             object multipliers                              -                                    other / no line info 
+IDENTICAL  PASS             func   return_to_fel                            -                                    other / no line info 
+IDENTICAL  PASS             func   s_init                                   -                                    other / no line info 
+IDENTICAL  PASS             func   save_boot_params                         -                                    other / no line info 
+IDENTICAL  PASS             func   switch_to_hypervisor                     -                                    other / no line info 
+IDENTICAL  PASS             func   c_runtime_cpu_setup                      arch/arm/cpu/armv7/start.S           CPU start-up, vectors, cache 
+IDENTICAL  PASS             func   cpu_init_cp15                            arch/arm/cpu/armv7/start.S           CPU start-up, vectors, cache 
+IDENTICAL  PASS             func   cpu_init_crit                            arch/arm/cpu/armv7/start.S           CPU start-up, vectors, cache 
+IDENTICAL  PASS             func   sdelay                                   arch/arm/cpu/armv7/syslib.c          CPU start-up, vectors, cache 
+RELOC      PASS             func   _main                                    arch/arm/lib/crt0.S                  CPU start-up, vectors, cache 
+IDENTICAL  PASS             func   __div0                                   arch/arm/lib/div0.c                  CPU start-up, vectors, cache 
+IDENTICAL  PASS             func   disable_interrupts                       arch/arm/lib/interrupts.c            CPU start-up, vectors, cache 
+IDENTICAL  PASS             func   Ldiv0                                    arch/arm/lib/lib1funcs.S             CPU start-up, vectors, cache 
+IDENTICAL  PASS             func   __aeabi_idiv                             arch/arm/lib/lib1funcs.S             CPU start-up, vectors, cache 
+IDENTICAL  PASS             func   __aeabi_idivmod                          arch/arm/lib/lib1funcs.S             CPU start-up, vectors, cache 
+IDENTICAL  PASS             func   __aeabi_uidiv                            arch/arm/lib/lib1funcs.S             CPU start-up, vectors, cache 
+IDENTICAL  PASS             func   __aeabi_uidivmod                         arch/arm/lib/lib1funcs.S             CPU start-up, vectors, cache 
+IDENTICAL  PASS             func   __divsi3                                 arch/arm/lib/lib1funcs.S             CPU start-up, vectors, cache 
+IDENTICAL  PASS             func   __udivsi3                                arch/arm/lib/lib1funcs.S             CPU start-up, vectors, cache 
+IDENTICAL  PASS             func   memcpy                                   arch/arm/lib/memcpy.S                CPU start-up, vectors, cache 
+IDENTICAL  PASS             func   memset                                   arch/arm/lib/memset.S                CPU start-up, vectors, cache 
+RELOC      PASS             func   do_reset                                 arch/arm/lib/reset.c                 CPU start-up, vectors, cache 
+IDENTICAL  PASS             func   reset_misc                               arch/arm/lib/reset.c                 CPU start-up, vectors, cache 
+IDENTICAL  PASS             object gdata                                    arch/arm/lib/spl.c                   CPU start-up, vectors, cache 
+RELOC      PASS             object _u_boot_list_2_spl_image_loader_2_BOOT_DEVICE_BOARD0spl_board_load_image arch/arm/mach-sunxi/board.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+RELOC      PASS             func   board_init_f                             arch/arm/mach-sunxi/board.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             object fel_stash                                arch/arm/mach-sunxi/board.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   reset_cpu                                arch/arm/mach-sunxi/board.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             object result.1                                 arch/arm/mach-sunxi/board.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+RELOC      PASS             func   spl_board_load_image                     arch/arm/mach-sunxi/board.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   spl_boot_device                          arch/arm/mach-sunxi/board.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+RELOC      PASS             func   spl_mmc_boot_mode                        arch/arm/mach-sunxi/board.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   spl_mmc_get_uboot_raw_sector             arch/arm/mach-sunxi/board.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+RELOC      PASS             func   sunxi_get_boot_device                    arch/arm/mach-sunxi/board.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+RELOC      PASS             func   sunxi_get_boot_source                    arch/arm/mach-sunxi/board.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+RELOC      PASS             func   sunxi_get_spl_size                       arch/arm/mach-sunxi/board.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   sunxi_sram_init                          arch/arm/mach-sunxi/board.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   clock_init                               arch/arm/mach-sunxi/clock.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   clock_init_sec                           arch/arm/mach-sunxi/clock.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   gtbus_init                               arch/arm/mach-sunxi/clock.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   clock_get_pll5p                          arch/arm/mach-sunxi/clock_sun4i.c    SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   clock_get_pll6                           arch/arm/mach-sunxi/clock_sun4i.c    SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   clock_init_safe                          arch/arm/mach-sunxi/clock_sun4i.c    SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   clock_init_uart                          arch/arm/mach-sunxi/clock_sun4i.c    SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+RELOC      PASS             func   clock_set_pll1                           arch/arm/mach-sunxi/clock_sun4i.c    SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   clock_twi_onoff                          arch/arm/mach-sunxi/clock_sun4i.c    SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             object pll1_para                                arch/arm/mach-sunxi/clock_sun4i.c    SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+RELOC      PASS             func   mctl_await_completion                    arch/arm/mach-sunxi/dram_helpers.c   SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+RELOC      PASS             func   dramc_init                               arch/arm/mach-sunxi/dram_sun4i.c     SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+RELOC      PASS             func   dramc_init_helper                        arch/arm/mach-sunxi/dram_sun4i.c     SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             object hpcr_value                               arch/arm/mach-sunxi/dram_sun4i.c     SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             object tRFC_DDR3_table                          arch/arm/mach-sunxi/dram_sun4i.c     SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   sunxi_gpio_set_cfgbank                   arch/arm/mach-sunxi/pinmux.c         SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   sunxi_gpio_set_cfgpin                    arch/arm/mach-sunxi/pinmux.c         SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   sunxi_gpio_set_drv                       arch/arm/mach-sunxi/pinmux.c         SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   sunxi_gpio_set_drv_bank                  arch/arm/mach-sunxi/pinmux.c         SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   sunxi_gpio_set_pull                      arch/arm/mach-sunxi/pinmux.c         SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   sunxi_gpio_set_pull_bank                 arch/arm/mach-sunxi/pinmux.c         SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             object needs_init.0                             arch/arm/mach-sunxi/pmic_bus.c       SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   pmic_bus_clrbits                         arch/arm/mach-sunxi/pmic_bus.c       SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+RELOC      PASS             func   pmic_bus_init                            arch/arm/mach-sunxi/pmic_bus.c       SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+RELOC      PASS             func   pmic_bus_read                            arch/arm/mach-sunxi/pmic_bus.c       SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   pmic_bus_setbits                         arch/arm/mach-sunxi/pmic_bus.c       SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+RELOC      PASS             func   pmic_bus_write                           arch/arm/mach-sunxi/pmic_bus.c       SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   __udelay                                 arch/arm/mach-sunxi/timer.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   get_tbclk                                arch/arm/mach-sunxi/timer.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   get_ticks                                arch/arm/mach-sunxi/timer.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   get_timer                                arch/arm/mach-sunxi/timer.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   get_timer_masked                         arch/arm/mach-sunxi/timer.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+IDENTICAL  PASS             func   timer_init                               arch/arm/mach-sunxi/timer.c          SoC: board_init_f, clocks, DRAM, timer, pinmux, PMIC bus 
+RELOC      PASS             func   board_mmc_init                           board/sunxi/board.c                  board: sunxi_board_init, DRAM parameters, NAND pinmux/clock 
+IDENTICAL  PASS             func   board_nand_init                          board/sunxi/board.c                  board: sunxi_board_init, DRAM parameters, NAND pinmux/clock 
+RELOC      PASS             func   get_spl_header                           board/sunxi/board.c                  board: sunxi_board_init, DRAM parameters, NAND pinmux/clock 
+IDENTICAL  PASS             func   i2c_init_board                           board/sunxi/board.c                  board: sunxi_board_init, DRAM parameters, NAND pinmux/clock 
+RELOC      PASS             func   sunxi_board_init                         board/sunxi/board.c                  board: sunxi_board_init, DRAM parameters, NAND pinmux/clock 
+IDENTICAL  PASS             object dram_para                                board/sunxi/dram_sun5i_auto.c        board: sunxi_board_init, DRAM parameters, NAND pinmux/clock 
+RELOC      PASS             func   sunxi_dram_init                          board/sunxi/dram_sun5i_auto.c        board: sunxi_board_init, DRAM parameters, NAND pinmux/clock 
+ONLY-B     EXPECTED-DIFF    func   image_check_hcrc                         boot/image.c                         common   # P2 / SPL_LEGACY_IMAGE_CRC_CHECK: uImage header CRC
+IDENTICAL  PASS             func   console_puts_select.part                 common/console.c                     common 
+IDENTICAL  PASS             func   fputs.part                               common/console.c                     common 
+RELOC      PASS             func   putc                                     common/console.c                     common 
+RELOC      PASS             func   puts                                     common/console.c                     common 
+RELOC      PASS             func   cyclic_run                               common/cyclic.c                      common 
+IDENTICAL  PASS             func   schedule                                 common/cyclic.c                      common 
+IDENTICAL  PASS             func   board_init_f_alloc_reserve               common/init/board_init.c             common 
+RELOC      PASS             func   board_init_f_init_reserve                common/init/board_init.c             common 
+RELOC      PASS             func   alloc_simple                             common/malloc_simple.c               common 
+RELOC      PASS             func   calloc                                   common/malloc_simple.c               common 
+IDENTICAL  PASS             func   malloc_simple                            common/malloc_simple.c               common 
+IDENTICAL  PASS             func   get_ram_size                             common/memsize.c                     common 
+ONLY-A     EXPECTED-DIFF    object _binman_sym_magic                        common/spl/spl.c                     SPL framework   # P2 / SPL_RAW_IMAGE_SUPPORT=n: binman symbols of the raw-image fallback
+ONLY-A     EXPECTED-DIFF    object _binman_u_boot_any_prop_image_pos        common/spl/spl.c                     SPL framework   # P2 / SPL_RAW_IMAGE_SUPPORT=n: binman symbols of the raw-image fallback
+ONLY-A     EXPECTED-DIFF    object _binman_u_boot_any_prop_size             common/spl/spl.c                     SPL framework   # P2 / SPL_RAW_IMAGE_SUPPORT=n: binman symbols of the raw-image fallback
+IDENTICAL  PASS             object bdata                                    common/spl/spl.c                     SPL framework 
+RELOC      PASS             func   board_boot_order                         common/spl/spl.c                     SPL framework 
+CODE       EXPECTED-DIFF    func   board_init_r                             common/spl/spl.c                     SPL framework   # P2 / SPL_LEGACY_IMAGE_CRC_CHECK: struct spl_image_info gains dcrc_data/dcrc_length/dcrc (+12 bytes: memset 36->48, frame +16); the inlined spl_load_image() gains U-Boot's generic data-CRC check (crc32_wd, "SPL: Image data CRC check failed!"), which P2 skips by clearing dcrc_length after its own check. Boot order, loader loop, spl_check_board_image, spl_perform_fixups, jump_to_image_no_args: same calls
+IDENTICAL  PASS             func   jump_to_image_no_args                    common/spl/spl.c                     SPL framework 
+STRINGS    EXPECTED-DIFF    func   preloader_console_init                   common/spl/spl.c                     SPL framework   # build.sh: banner string only: "U-Boot SPL 2023.01-ctnand-<id> (<SOURCE_DATE_EPOCH>)" instead of the July build date
+    string: '\nU-Boot SPL 2023.01 (Jul 06 2026 - 22:17:29 +0200)\n'
+         -> '\nU-Boot SPL 2023.01-ctnand-93ef0ca7 (Dec 10 2026 - 00:00:00 +0000)\n'
+IDENTICAL  PASS             func   spl_board_loader_name                    common/spl/spl.c                     SPL framework 
+IDENTICAL  PASS             func   spl_board_prepare_for_boot               common/spl/spl.c                     SPL framework 
+IDENTICAL  PASS             func   spl_check_board_image                    common/spl/spl.c                     SPL framework 
+ONLY-A     EXPECTED-DIFF    func   spl_get_image_pos                        common/spl/spl.c                     SPL framework   # P2 / SPL_RAW_IMAGE_SUPPORT=n: only used by the raw-image fallback
+IDENTICAL  PASS             func   spl_get_load_buffer                      common/spl/spl.c                     SPL framework 
+IDENTICAL  PASS             func   spl_init                                 common/spl/spl.c                     SPL framework 
+IDENTICAL  PASS             func   spl_parse_board_header                   common/spl/spl.c                     SPL framework 
+CODE       EXPECTED-DIFF    func   spl_parse_image_header                   common/spl/spl.c                     SPL framework   # P2 / SPL_RAW_IMAGE_SUPPORT=n: no "assume raw u-boot.bin" fallback: data without uImage magic returns -EINVAL
+IDENTICAL  PASS             func   spl_perform_fixups                       common/spl/spl.c                     SPL framework 
+RELOC      PASS             func   spl_relocate_stack_gd                    common/spl/spl.c                     SPL framework 
+RELOC      PASS             func   spl_set_bd                               common/spl/spl.c                     SPL framework 
+ONLY-A     EXPECTED-DIFF    func   spl_set_header_raw_uboot                 common/spl/spl.c                     SPL framework   # P2 / SPL_RAW_IMAGE_SUPPORT=n: raw-image fallback removed
+RELOC      PASS             func   spl_load_legacy_img                      common/spl/spl_legacy.c              SPL framework 
+CODE       EXPECTED-DIFF    func   spl_parse_legacy_header                  common/spl/spl_legacy.c              SPL framework   # P2 / SPL_LEGACY_IMAGE_CRC_CHECK: header CRC check ("SPL: Image header CRC check failed!") and the data CRC parameters are stored
+RELOC      PASS             object _u_boot_list_2_spl_image_loader_2_BOOT_DEVICE_MMC10spl_mmc_load_image common/spl/spl_mmc.c                 SPL framework 
+RELOC      PASS             object _u_boot_list_2_spl_image_loader_2_BOOT_DEVICE_MMC20spl_mmc_load_image common/spl/spl_mmc.c                 SPL framework 
+RELOC      PASS             object _u_boot_list_2_spl_image_loader_2_BOOT_DEVICE_MMC2_20spl_mmc_load_image common/spl/spl_mmc.c                 SPL framework 
+IDENTICAL  PASS             func   default_spl_mmc_emmc_boot_partition      common/spl/spl_mmc.c                 SPL framework 
+IDENTICAL  PASS             object mmc.0                                    common/spl/spl_mmc.c                 SPL framework 
+IDENTICAL  PASS             func   spl_mmc_emmc_boot_partition              common/spl/spl_mmc.c                 SPL framework 
+RELOC      PASS             func   spl_mmc_load                             common/spl/spl_mmc.c                 SPL framework 
+IDENTICAL  PASS             func   spl_mmc_load_image                       common/spl/spl_mmc.c                 SPL framework 
+RELOC      PASS             object _u_boot_list_2_spl_image_loader_2_BOOT_DEVICE_NAND1spl_nand_load_image common/spl/spl_nand.c                SPL NAND loader (spl_nand.c) 
+IDENTICAL  PASS             func   nand_get_mtd                             common/spl/spl_nand.c                SPL NAND loader (spl_nand.c) 
+IDENTICAL  PASS             func   spl_nand_get_uboot_raw_page              common/spl/spl_nand.c                SPL NAND loader (spl_nand.c) 
+RELOC      PASS             func   spl_nand_legacy_read                     common/spl/spl_nand.c                SPL NAND loader (spl_nand.c) 
+ONLY-B     EXPECTED-DIFF    func   spl_nand_load_copy                       common/spl/spl_nand.c                SPL NAND loader (spl_nand.c)   # P2: spl_nand_load_element() (inlined, unchanged) + data CRC check of this copy
+CODE       EXPECTED-DIFF    func   spl_nand_load_image                      common/spl/spl_nand.c                SPL NAND loader (spl_nand.c)   # P2: loads copy A (0x800000) through spl_nand_load_copy(); on any error prints "SPL: U-Boot copy at 0x800000 bad (<err>), trying 0xc00000" and loads copy B
+IDENTICAL  PASS             object stdio_devices                            common/stdio.c                       common 
+RELOC      PASS             func   blk_driver_lookup_type                   drivers/block/blk_legacy.c           MMC 
+IDENTICAL  PASS             func   blk_dselect_hwpart                       drivers/block/blk_legacy.c           MMC 
+RELOC      PASS             func   gpio_direction_input                     drivers/gpio/sunxi_gpio.c            GPIO 
+IDENTICAL  PASS             func   gpio_get_value                           drivers/gpio/sunxi_gpio.c            GPIO 
+IDENTICAL  PASS             func   gpio_request                             drivers/gpio/sunxi_gpio.c            GPIO 
+IDENTICAL  PASS             func   sunxi_name_to_gpio                       drivers/gpio/sunxi_gpio.c            GPIO 
+RELOC      PASS             func   i2c_get_adapter                          drivers/i2c/i2c_core.c               I2C (mvtwsi) 
+RELOC      PASS             func   i2c_init                                 drivers/i2c/i2c_core.c               I2C (mvtwsi) 
+IDENTICAL  PASS             func   i2c_init_bus.part                        drivers/i2c/i2c_core.c               I2C (mvtwsi) 
+IDENTICAL  PASS             func   i2c_read                                 drivers/i2c/i2c_core.c               I2C (mvtwsi) 
+IDENTICAL  PASS             func   i2c_write                                drivers/i2c/i2c_core.c               I2C (mvtwsi) 
+IDENTICAL  PASS             func   __twsi_i2c_set_bus_speed                 drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
+RELOC      PASS             object _u_boot_list_2_i2c_2_twsi0               drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
+IDENTICAL  PASS             func   i2c_begin.constprop                      drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
+RELOC      PASS             func   twsi_get_base.isra                       drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
+IDENTICAL  PASS             func   twsi_i2c_init                            drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
+IDENTICAL  PASS             func   twsi_i2c_probe                           drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
+IDENTICAL  PASS             func   twsi_i2c_read                            drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
+IDENTICAL  PASS             func   twsi_i2c_set_bus_speed                   drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
+IDENTICAL  PASS             func   twsi_i2c_write                           drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
+IDENTICAL  PASS             func   twsi_stop.constprop                      drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
+IDENTICAL  PASS             func   twsi_wait.constprop                      drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
+RELOC      PASS             func   __mmc_switch.constprop                   drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   board_mmc_getcd                          drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   board_mmc_power_init                     drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   cpu_mmc_init                             drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             object ext_csd_bus_width                        drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             object fbase                                    drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             object freqs.2                                  drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             object initialized.0                            drivers/mmc/mmc.c                    MMC 
+RELOC      PASS             func   mmc_bread                                drivers/mmc/mmc.c                    MMC 
+RELOC      PASS             func   mmc_get_op_cond                          drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   mmc_getcd                                drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   mmc_go_idle                              drivers/mmc/mmc.c                    MMC 
+RELOC      PASS             func   mmc_init                                 drivers/mmc/mmc.c                    MMC 
+RELOC      PASS             func   mmc_initialize                           drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             object mmc_modes_by_pref                        drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   mmc_read_and_compare_ext_csd             drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   mmc_send_cmd                             drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   mmc_send_ext_csd                         drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   mmc_send_op_cond_iter                    drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   mmc_send_status                          drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   mmc_set_blocklen                         drivers/mmc/mmc.c                    MMC 
+RELOC      PASS             func   mmc_set_capacity                         drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   mmc_set_card_speed.constprop             drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   mmc_set_clock                            drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   mmc_set_ios                              drivers/mmc/mmc.c                    MMC 
+RELOC      PASS             func   mmc_start_init                           drivers/mmc/mmc.c                    MMC 
+RELOC      PASS             func   mmc_startup_v4.constprop                 drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   mmc_switch                               drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             func   mmc_switch_part                          drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             object mmc_versions.1                           drivers/mmc/mmc.c                    MMC 
+IDENTICAL  PASS             object sd_modes_by_pref                         drivers/mmc/mmc.c                    MMC 
+RELOC      PASS             object _u_boot_list_2_blk_driver_2_mmc          drivers/mmc/mmc_legacy.c             MMC 
+IDENTICAL  PASS             object cur_dev_num                              drivers/mmc/mmc_legacy.c             MMC 
+RELOC      PASS             func   find_mmc_device                          drivers/mmc/mmc_legacy.c             MMC 
+RELOC      PASS             func   mmc_create                               drivers/mmc/mmc_legacy.c             MMC 
+IDENTICAL  PASS             object mmc_devices                              drivers/mmc/mmc_legacy.c             MMC 
+IDENTICAL  PASS             func   mmc_do_preinit                           drivers/mmc/mmc_legacy.c             MMC 
+IDENTICAL  PASS             func   mmc_get_blk_desc                         drivers/mmc/mmc_legacy.c             MMC 
+IDENTICAL  PASS             func   mmc_get_dev                              drivers/mmc/mmc_legacy.c             MMC 
+RELOC      PASS             func   mmc_get_next_devnum                      drivers/mmc/mmc_legacy.c             MMC 
+IDENTICAL  PASS             func   mmc_list_add                             drivers/mmc/mmc_legacy.c             MMC 
+RELOC      PASS             func   mmc_list_init                            drivers/mmc/mmc_legacy.c             MMC 
+IDENTICAL  PASS             func   mmc_select_hwpartp                       drivers/mmc/mmc_legacy.c             MMC 
+IDENTICAL  PASS             func   mmc_berase                               drivers/mmc/mmc_private.h            MMC 
+IDENTICAL  PASS             func   mmc_bwrite                               drivers/mmc/mmc_private.h            MMC 
+IDENTICAL  PASS             object mmc_host                                 drivers/mmc/sunxi_mmc.c              MMC 
+RELOC      PASS             func   mmc_set_mod_clk                          drivers/mmc/sunxi_mmc.c              MMC 
+RELOC      PASS             func   mmc_update_clk                           drivers/mmc/sunxi_mmc.c              MMC 
+IDENTICAL  PASS             func   sunxi_mmc_core_init                      drivers/mmc/sunxi_mmc.c              MMC 
+RELOC      PASS             func   sunxi_mmc_getcd_gpio                     drivers/mmc/sunxi_mmc.c              MMC 
+IDENTICAL  PASS             func   sunxi_mmc_getcd_legacy                   drivers/mmc/sunxi_mmc.c              MMC 
+RELOC      PASS             func   sunxi_mmc_init                           drivers/mmc/sunxi_mmc.c              MMC 
+RELOC      PASS             object sunxi_mmc_ops                            drivers/mmc/sunxi_mmc.c              MMC 
+RELOC      PASS             func   sunxi_mmc_send_cmd_legacy                drivers/mmc/sunxi_mmc.c              MMC 
+IDENTICAL  PASS             func   sunxi_mmc_set_ios_legacy                 drivers/mmc/sunxi_mmc.c              MMC 
+IDENTICAL  PASS             object conf.0                                   drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
+IDENTICAL  PASS             object ecc_bytes                                drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
+IDENTICAL  PASS             func   nand_change_column                       drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
+IDENTICAL  PASS             func   nand_deselect                            drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
+RELOC      PASS             func   nand_exec_cmd                            drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
+RELOC      PASS             func   nand_init                                drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
+IDENTICAL  PASS             func   nand_load_page.constprop                 drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
+RELOC      PASS             func   nand_read_page.constprop                 drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
+RELOC      PASS             func   nand_spl_load_image                      drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
+RELOC      PASS             func   nand_wait_cmd_fifo_empty                 drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
+IDENTICAL  PASS             object random_seed                              drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
+RELOC      PASS             func   axp_init                                 drivers/power/axp209.c               PMIC AXP209 
+RELOC      PASS             func   axp_set_aldo2                            drivers/power/axp209.c               PMIC AXP209 
+RELOC      PASS             func   axp_set_aldo3                            drivers/power/axp209.c               PMIC AXP209 
+RELOC      PASS             func   axp_set_aldo4                            drivers/power/axp209.c               PMIC AXP209 
+RELOC      PASS             func   axp_set_dcdc2                            drivers/power/axp209.c               PMIC AXP209 
+RELOC      PASS             func   axp_set_dcdc3                            drivers/power/axp209.c               PMIC AXP209 
+IDENTICAL  PASS             object vindex.0                                 drivers/power/axp209.c               PMIC AXP209 
+IDENTICAL  PASS             func   ns16550_calc_divisor                     drivers/serial/ns16550.c             UART (ns16550) 
+RELOC      PASS             func   ns16550_getc                             drivers/serial/ns16550.c             UART (ns16550) 
+IDENTICAL  PASS             func   ns16550_init                             drivers/serial/ns16550.c             UART (ns16550) 
+RELOC      PASS             func   ns16550_putc                             drivers/serial/ns16550.c             UART (ns16550) 
+IDENTICAL  PASS             func   ns16550_reinit                           drivers/serial/ns16550.c             UART (ns16550) 
+IDENTICAL  PASS             func   ns16550_setbrg                           drivers/serial/ns16550.c             UART (ns16550) 
+IDENTICAL  PASS             func   ns16550_tstc                             drivers/serial/ns16550.c             UART (ns16550) 
+RELOC      PASS             func   get_current                              drivers/serial/serial.c              UART (ns16550) 
+IDENTICAL  PASS             object serial_current                           drivers/serial/serial.c              UART (ns16550) 
+IDENTICAL  PASS             func   serial_init                              drivers/serial/serial.c              UART (ns16550) 
+IDENTICAL  PASS             func   serial_putc                              drivers/serial/serial.c              UART (ns16550) 
+IDENTICAL  PASS             func   serial_puts                              drivers/serial/serial.c              UART (ns16550) 
+RELOC      PASS             func   _serial_putc                             drivers/serial/serial_ns16550.c      UART (ns16550) 
+IDENTICAL  PASS             func   _serial_puts                             drivers/serial/serial_ns16550.c      UART (ns16550) 
+RELOC      PASS             func   _serial_setbrg                           drivers/serial/serial_ns16550.c      UART (ns16550) 
+RELOC      PASS             func   default_serial_console                   drivers/serial/serial_ns16550.c      UART (ns16550) 
+RELOC      PASS             object eserial1_device                          drivers/serial/serial_ns16550.c      UART (ns16550) 
+IDENTICAL  PASS             func   eserial1_getc                            drivers/serial/serial_ns16550.c      UART (ns16550) 
+IDENTICAL  PASS             func   eserial1_init                            drivers/serial/serial_ns16550.c      UART (ns16550) 
+IDENTICAL  PASS             func   eserial1_putc                            drivers/serial/serial_ns16550.c      UART (ns16550) 
+IDENTICAL  PASS             func   eserial1_puts                            drivers/serial/serial_ns16550.c      UART (ns16550) 
+IDENTICAL  PASS             func   eserial1_setbrg                          drivers/serial/serial_ns16550.c      UART (ns16550) 
+IDENTICAL  PASS             func   eserial1_tstc                            drivers/serial/serial_ns16550.c      UART (ns16550) 
+IDENTICAL  PASS             object serial_ports                             drivers/serial/serial_ns16550.c      UART (ns16550) 
+ONLY-B     EXPECTED-DIFF    func   crc32                                    lib/crc32.c                          lib   # P2 / SPL_LEGACY_IMAGE_CRC_CHECK: lib/crc32.c
+ONLY-B     EXPECTED-DIFF    func   crc32_no_comp                            lib/crc32.c                          lib   # P2 / SPL_LEGACY_IMAGE_CRC_CHECK: lib/crc32.c
+ONLY-B     EXPECTED-DIFF    func   crc32_wd                                 lib/crc32.c                          lib   # P2 / SPL_LEGACY_IMAGE_CRC_CHECK: lib/crc32.c
+ONLY-B     EXPECTED-DIFF    object crc_table                                lib/crc32.c                          lib   # P2 / SPL_LEGACY_IMAGE_CRC_CHECK: lib/crc32.c table (1 KiB)
+RELOC      PASS             func   __div64_32                               lib/div64.c                          lib 
+RELOC      PASS             func   hang                                     lib/hang.c                           lib 
+IDENTICAL  PASS             func   panic                                    lib/panic.c                          lib 
+RELOC      PASS             func   panic_finish                             lib/panic.c                          lib 
+IDENTICAL  PASS             func   memcmp                                   lib/string.c                         lib 
+RELOC      PASS             func   memmove                                  lib/string.c                         lib 
+RELOC      PASS             func   decode_digit                             lib/strto.c                          lib 
+IDENTICAL  PASS             func   simple_strtol                            lib/strto.c                          lib 
+RELOC      PASS             func   simple_strtoul                           lib/strto.c                          lib 
+RELOC      PASS             func   tick_to_time                             lib/time.c                           lib 
+RELOC      PASS             func   timer_get_us                             lib/time.c                           lib 
+RELOC      PASS             func   udelay                                   lib/time.c                           lib 
+RELOC      PASS             func   _vprintf.isra                            lib/tiny-printf.c                    lib 
+RELOC      PASS             func   printf                                   lib/tiny-printf.c                    lib 
+RELOC      PASS             func   putc_normal                              lib/tiny-printf.c                    lib 
+RELOC      PASS             func   vprintf                                  lib/tiny-printf.c                    lib 

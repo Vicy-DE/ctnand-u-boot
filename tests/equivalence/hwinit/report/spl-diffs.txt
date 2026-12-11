@@ -1,0 +1,377 @@
+### board_init_r (common/spl/spl.c) CODE
+first difference: size 224 -> 244 bytes, 80 -> 91 instructions/words
+--- proven
++++ new
+@@ -1,7 +1,7 @@
+ +0000 4 stmdb sp!, {r7, fp, lr}
+-+0004 2 ldr r5, [pc, #188] ; <.+0xc4>
+-+0006 2 sub sp, #68
+-+0008 2 add r4, sp, #8
+++0004 2 ldr r5, [pc, #204] ; <.+0xd4>
+++0006 2 sub sp, #84
+++0008 2 add r4, sp, #12
+ +000a 2 ldmia r5!, {r0, r1, r2, r3}
+ +000c 2 stmia r4!, {r0, r1, r2, r3}
+ +000e 2 ldr r3, [r5, #0]
+@@ -11,70 +11,81 @@
+ +001a 2 lsls r3, r3, #21
+ +001c 2 bmi.n <.+0x22>
+ +001e 4 bl <spl_init>
+-+0022 2 movs r6, #0
+++0022 2 movs r7, #0
+ +0024 4 bl <timer_init>
+-+0028 4 ldr.w r8, [pc, #156] ; <.+0xc8>
+-+002c 2 movs r2, #36
+++0028 4 ldr.w r8, [pc, #172] ; <.+0xd8>
+++002c 2 movs r2, #48
+ +002e 2 movs r1, #0
+-+0030 2 add r0, sp, #28
+++0030 2 add r0, sp, #32
+ +0032 4 bl <memset>
+-+0036 2 add r0, sp, #8
+-+0038 2 ldr r7, [pc, #144] ; <.+0xcc>
+-+003a 4 str.w r8, [sp, #44]
+-+003e 4 bl <board_boot_order>
+-+0042 2 ldr r3, [pc, #140] ; <.+0xd0>
+-+0044 2 add r4, sp, #8
+-+0046 2 subs r7, r7, r3
+-+0048 2 ldr r5, [r4, #0]
+-+004a 2 cmp r5, r8
+-+004c 2 beq.n <.+0xb8>
+-+004e 4 ldr.w sl, [pc, #132] ; <.+0xd4>
+-+0052 4 add.w fp, sl, r7
+-+0056 2 b.n <.+0xaa>
+-+0058 4 ldr.w r2, [sl, #4]
+-+005c 2 cmp r2, r5
+-+005e 2 bne.n <.+0xa6>
+-+0060 2 mov r0, r5
+-+0062 4 bl <spl_board_loader_name>
+-+0066 2 mov r1, r0
+-+0068 2 cbnz r0, <.+0x6e>
+-+006a 4 ldr.w r1, [sl]
+-+006e 2 ldr r0, [pc, #104] ; <.+0xd8>
+-+0070 4 bl <printf>
+-+0074 2 movs r3, #0
+-+0076 4 ldr.w r2, [sl, #4]
+-+007a 2 mov r1, sp
+-+007c 2 str r2, [sp, #0]
+-+007e 2 str r3, [sp, #4]
+-+0080 4 ldr.w r2, [sl, #8]
+-+0084 2 add r0, sp, #28
+-+0086 2 blx r2
+-+0088 2 cbnz r0, <.+0xa6>
+-+008a 2 mov r1, sp
+-+008c 2 add r0, sp, #28
+-+008e 4 bl <spl_check_board_image>
+-+0092 2 cbnz r0, <.+0xa6>
+-+0094 2 add r0, sp, #28
+-+0096 2 str r5, [sp, #44]
+-+0098 4 bl <spl_perform_fixups>
+-+009c 4 bl <spl_board_prepare_for_boot>
+-+00a0 2 add r0, sp, #28
+-+00a2 4 bl <jump_to_image_no_args>
+-+00a6 4 add.w sl, sl, #12
+-+00aa 2 cmp sl, fp
+-+00ac 2 bne.n <.+0x58>
+-+00ae 2 adds r6, #1
+-+00b0 2 cmp r6, #5
+-+00b2 4 add.w r4, r4, #4
+-+00b6 2 bne.n <.+0x48>
+-+00b8 2 ldr r0, [pc, #32] ; <.+0xdc>
+-+00ba 4 bl <puts>
+-+00be 4 bl <hang>
+-+00c2 2 nop
+-+00c4 4 .word anon:(('raw', 3735928559), ('raw', 3735928559), ('raw', 3735928559), ('raw', 3735928559), ('raw', 3735928559))
+-+00c8 4 .word 0xdeadbeef
+-+00cc 4 .word lbl|lbl|lbl|secend:'__image_copy_end|_end|end.0|__u_boot_list'
+-+00d0 4 .word sym|lbl|lbl|lbl|lbl|lbl:'_u_boot_list_2_spl_image_loader_2_BOOT_DEVICE_BOARD0spl_board_load_image|end.0|end.2|end.4|start.1|start.2'
+-+00d4 4 .word sym|lbl|lbl|lbl|lbl|lbl:'_u_boot_list_2_spl_image_loader_2_BOOT_DEVICE_BOARD0spl_board_load_image|end.0|end.2|end.4|start.1|start.2'
+-+00d8 4 .word str:'Trying to boot from %s\n'
+-+00dc 4 .word str:'SPL: failed to boot from all boot devices\n'
+++0036 2 add r0, sp, #12
+++0038 4 str.w r8, [sp, #48]
+++003c 4 bl <board_boot_order>
+++0040 2 ldr r2, [pc, #152] ; <.+0xdc>
+++0042 2 ldr r3, [pc, #156] ; <.+0xe0>
+++0044 2 add r5, sp, #12
+++0046 4 sub.w sl, r2, r3
+++004a 2 ldr r6, [r5, #0]
+++004c 2 cmp r6, r8
+++004e 2 beq.n <.+0xac>
+++0050 2 ldr r4, [pc, #144] ; <.+0xe4>
+++0052 4 add.w fp, r4, sl
+++0056 2 b.n <.+0x9e>
+++0058 2 ldr r3, [r4, #4]
+++005a 2 cmp r3, r6
+++005c 2 bne.n <.+0x9c>
+++005e 2 mov r0, r6
+++0060 4 bl <spl_board_loader_name>
+++0064 2 mov r1, r0
+++0066 2 cbnz r0, <.+0x6a>
+++0068 2 ldr r1, [r4, #0]
+++006a 2 ldr r0, [pc, #124] ; <.+0xe8>
+++006c 4 bl <printf>
+++0070 2 ldr r3, [r4, #4]
+++0072 2 add r1, sp, #4
+++0074 2 str r3, [sp, #4]
+++0076 2 movs r3, #0
+++0078 2 add r0, sp, #32
+++007a 2 str r3, [sp, #8]
+++007c 2 ldr r3, [r4, #8]
+++007e 2 blx r3
+++0080 2 cbnz r0, <.+0x9c>
+++0082 2 ldr r2, [sp, #72]
+++0084 2 cbz r2, <.+0xb6>
+++0086 4 mov.w r3, #65536
+++008a 2 ldr r1, [sp, #68]
+++008c 4 bl <crc32_wd>
+++0090 2 ldr r3, [sp, #76]
+++0092 2 cmp r0, r3
+++0094 2 beq.n <.+0xb6>
+++0096 2 ldr r0, [pc, #84] ; <.+0xec>
+++0098 4 bl <puts>
+++009c 2 adds r4, #12
+++009e 2 cmp r4, fp
+++00a0 2 bne.n <.+0x58>
+++00a2 2 adds r7, #1
+++00a4 2 cmp r7, #5
+++00a6 4 add.w r5, r5, #4
+++00aa 2 bne.n <.+0x4a>
+++00ac 2 ldr r0, [pc, #64] ; <.+0xf0>
+++00ae 4 bl <puts>
+++00b2 4 bl <hang>
+++00b6 2 add r1, sp, #4
+++00b8 2 add r0, sp, #32
+++00ba 4 bl <spl_check_board_image>
+++00be 2 cmp r0, #0
+++00c0 2 bne.n <.+0x9c>
+++00c2 2 add r0, sp, #32
+++00c4 2 str r6, [sp, #48]
+++00c6 4 bl <spl_perform_fixups>
+++00ca 4 bl <spl_board_prepare_for_boot>
+++00ce 2 add r0, sp, #32
+++00d0 4 bl <jump_to_image_no_args>
+++00d4 4 .word anon:(('raw', 3735928559), ('raw', 3735928559), ('raw', 3735928559), ('raw', 3735928559), ('raw', 3735928559))
+++00d8 4 .word 0xdeadbeef
+++00dc 4 .word lbl|lbl|lbl|secend:'__image_copy_end|_end|end.0|__u_boot_list'
+++00e0 4 .word sym|lbl|lbl|lbl|lbl|lbl:'_u_boot_list_2_spl_image_loader_2_BOOT_DEVICE_BOARD0spl_board_load_image|end.0|end.2|end.4|start.1|start.2'
+++00e4 4 .word sym|lbl|lbl|lbl|lbl|lbl:'_u_boot_list_2_spl_image_loader_2_BOOT_DEVICE_BOARD0spl_board_load_image|end.0|end.2|end.4|start.1|start.2'
+++00e8 4 .word str:'Trying to boot from %s\n'
+++00ec 4 .word str:'SPL: Image data CRC check failed!\n'
+++00f0 4 .word str:'SPL: failed to boot from all boot devices\n'
+
+### spl_parse_image_header (common/spl/spl.c) CODE
+first difference: size 44 -> 40 bytes, 17 -> 15 instructions/words
+--- proven
++++ new
+@@ -1,17 +1,15 @@
+-+0000 2 push {r3, r4, r5, lr}
+-+0002 2 ldr r5, [r2, #0]
+-+0004 2 ldr r3, [pc, #32] ; <.+0x28>
+-+0006 2 mov r4, r0
+-+0008 2 cmp r5, r3
+-+000a 2 bne.n <.+0x16>
+-+000c 4 ldmia.w sp!, {r3, r4, r5, lr}
+-+0010 2 mov r1, r2
+-+0012 4 b.w <spl_parse_legacy_header>
+-+0016 2 movs r3, #64
+-+0018 4 bl <spl_parse_board_header>
+-+001c 2 cbz r0, <.+0x24>
+-+001e 2 mov r0, r4
+-+0020 4 bl <spl_set_header_raw_uboot>
+-+0024 2 movs r0, #0
+-+0026 2 pop {r3, r4, r5, pc}
+-+0028 4 .word 0x56190527
+++0000 2 push {r4, lr}
+++0002 2 ldr r3, [pc, #32] ; <.+0x24>
+++0004 2 ldr r4, [r2, #0]
+++0006 2 cmp r4, r3
+++0008 2 bne.n <.+0x14>
+++000a 4 ldmia.w sp!, {r4, lr}
+++000e 2 mov r1, r2
+++0010 4 b.w <spl_parse_legacy_header>
+++0014 2 movs r3, #64
+++0016 4 bl <spl_parse_board_header>
+++001a 2 cmp r0, #0
+++001c 2 it ne
+++001e 4 mvnne.w r0, #21
+++0022 2 pop {r4, pc}
+++0024 4 .word 0x56190527
+
+### spl_parse_legacy_header (common/spl/spl_legacy.c) CODE
+first difference: size 58 -> 112 bytes, 29 -> 49 instructions/words
+--- proven
++++ new
+@@ -1,29 +1,49 @@
+-+0000 2 ldr r3, [r0, #28]
+-+0002 2 lsls r3, r3, #31
+-+0004 2 bpl.n <.+0x24>
+-+0006 2 ldr r3, [r1, #16]
+-+0008 2 rev r3, r3
+-+000a 2 str r3, [r0, #8]
+-+000c 2 ldr r3, [r1, #20]
+-+000e 2 rev r3, r3
+-+0010 2 str r3, [r0, #12]
+-+0012 2 ldr r3, [r1, #12]
+-+0014 2 rev r3, r3
+-+0016 2 str r3, [r0, #24]
+-+0018 2 ldrb r3, [r1, #28]
+-+001a 2 adds r1, #32
+-+001c 2 strb r3, [r0, #4]
+-+001e 2 str r1, [r0, #0]
+-+0020 2 movs r0, #0
+-+0022 2 bx lr
+-+0024 2 ldr r3, [r1, #20]
+-+0026 2 rev r3, r3
+-+0028 2 str r3, [r0, #12]
+-+002a 2 ldr r3, [r1, #16]
+-+002c 2 rev r3, r3
+-+002e 2 subs r3, #64
+-+0030 2 str r3, [r0, #8]
+-+0032 2 ldr r3, [r1, #12]
+-+0034 2 rev r3, r3
+-+0036 2 adds r3, #64
+-+0038 2 b.n <.+0x16>
+++0000 2 push {r3, r4, r5, lr}
+++0002 2 mov r5, r0
+++0004 2 mov r0, r1
+++0006 2 mov r4, r1
+++0008 4 bl <image_check_hcrc>
+++000c 2 cbnz r0, <.+0x1a>
+++000e 2 ldr r0, [pc, #92] ; <.+0x6c>
+++0010 4 bl <puts>
+++0014 4 mvn.w r0, #21
+++0018 2 pop {r3, r4, r5, pc}
+++001a 2 ldr r3, [r5, #28]
+++001c 2 lsls r3, r3, #31
+++001e 2 bpl.n <.+0x56>
+++0020 2 ldr r3, [r4, #16]
+++0022 2 rev r3, r3
+++0024 2 str r3, [r5, #8]
+++0026 2 ldr r3, [r4, #20]
+++0028 2 rev r3, r3
+++002a 2 str r3, [r5, #12]
+++002c 2 ldr r3, [r4, #12]
+++002e 2 rev r3, r3
+++0030 2 str r3, [r5, #24]
+++0032 2 ldr r3, [r4, #16]
+++0034 2 adds r4, #32
+++0036 2 rev r3, r3
+++0038 2 str r3, [r5, #36]
+++003a 4 ldr.w r3, [r4, #-20]
+++003e 2 movs r0, #0
+++0040 2 rev r3, r3
+++0042 2 str r3, [r5, #40]
+++0044 4 ldr.w r3, [r4, #-8]
+++0048 2 rev r3, r3
+++004a 2 str r3, [r5, #44]
+++004c 4 ldrb.w r3, [r4, #-4]
+++0050 2 str r4, [r5, #0]
+++0052 2 strb r3, [r5, #4]
+++0054 2 b.n <.+0x18>
+++0056 2 ldr r3, [r4, #20]
+++0058 2 rev r3, r3
+++005a 2 str r3, [r5, #12]
+++005c 2 ldr r3, [r4, #16]
+++005e 2 rev r3, r3
+++0060 2 subs r3, #64
+++0062 2 str r3, [r5, #8]
+++0064 2 ldr r3, [r4, #12]
+++0066 2 rev r3, r3
+++0068 2 adds r3, #64
+++006a 2 b.n <.+0x30>
+++006c 4 .word str:'SPL: Image header CRC check failed!\n'
+
+### spl_nand_load_image (common/spl/spl_nand.c) CODE
+first difference: size 136 -> 88 bytes, 55 -> 33 instructions/words
+--- proven
++++ new
+@@ -1,55 +1,33 @@
+-+0000 4 stmdb sp!, {r4, r5, r6, r7, r8, lr}
+-+0004 2 sub sp, #32
+-+0006 2 mov r5, r0
+-+0008 2 mov r8, r1
+-+000a 4 bl <nand_init>
+-+000e 2 movs r1, #64
+-+0010 2 movs r0, #0
+-+0012 4 bl <spl_get_load_buffer>
+-+0016 2 mov r6, r0
+-+0018 4 bl <spl_nand_get_uboot_raw_page>
+-+001c 2 mov r7, r0
+-+001e 4 bl <nand_get_mtd>
+-+0022 2 mov r2, r6
+-+0024 2 movs r1, #64
+-+0026 2 mov r0, r7
+-+0028 4 bl <nand_spl_load_image>
+-+002c 2 mov r4, r0
+-+002e 2 cbnz r0, <.+0x56>
+-+0030 2 ldr r2, [r6, #0]
+-+0032 2 ldr r3, [pc, #76] ; <.+0x80>
+-+0034 2 cmp r2, r3
+-+0036 2 bne.n <.+0x62>
+-+0038 2 movs r3, #1
+-+003a 2 str r3, [sp, #20]
+-+003c 2 ldr r3, [pc, #68] ; <.+0x84>
+-+003e 2 str r0, [sp, #12]
+-+0040 2 str r0, [sp, #16]
+-+0042 2 str r0, [sp, #24]
+-+0044 2 str r3, [sp, #28]
+-+0046 2 mov r1, r8
+-+0048 2 mov r3, r7
+-+004a 2 mov r0, r5
+-+004c 2 str r6, [sp, #0]
+-+004e 2 add r2, sp, #12
+-+0050 4 bl <spl_load_legacy_img>
+-+0054 2 mov r4, r0
+-+0056 4 bl <nand_deselect>
+-+005a 2 mov r0, r4
+-+005c 2 add sp, #32
+-+005e 4 ldmia.w sp!, {r4, r5, r6, r7, r8, pc}
+-+0062 2 mov r2, r6
+-+0064 2 mov r1, r8
+-+0066 2 mov r0, r5
+-+0068 4 bl <spl_parse_image_header>
+-+006c 2 mov r4, r0
+-+006e 2 cmp r0, #0
+-+0070 2 bne.n <.+0x56>
+-+0072 2 mov r0, r7
+-+0074 2 ldr r2, [r5, #8]
+-+0076 2 ldr r1, [r5, #24]
+-+0078 4 bl <nand_spl_load_image>
+-+007c 2 b.n <.+0x54>
+-+007e 2 nop
+-+0080 4 .word 0x56190527
+-+0084 4 .word sym:'spl_nand_legacy_read|thumb'
+++0000 2 push {r3, r4, r5, r6, r7, lr}
+++0002 2 mov r5, r0
+++0004 2 mov r6, r1
+++0006 4 bl <nand_init>
+++000a 2 movs r1, #64
+++000c 2 movs r0, #0
+++000e 4 bl <spl_get_load_buffer>
+++0012 2 mov r7, r0
+++0014 4 bl <spl_nand_get_uboot_raw_page>
+++0018 2 mov r3, r7
+++001a 2 mov r2, r0
+++001c 2 mov r1, r6
+++001e 2 mov r0, r5
+++0020 4 bl <spl_nand_load_copy>
+++0024 2 mov r4, r0
+++0026 2 cbz r0, <.+0x4a>
+++0028 4 bl <spl_nand_get_uboot_raw_page>
+++002c 2 mov r2, r4
+++002e 2 mov r1, r0
+++0030 4 mov.w r3, #12582912
+++0034 2 ldr r0, [pc, #28] ; <.+0x54>
+++0036 4 bl <printf>
+++003a 2 mov r3, r7
+++003c 4 mov.w r2, #12582912
+++0040 2 mov r1, r6
+++0042 2 mov r0, r5
+++0044 4 bl <spl_nand_load_copy>
+++0048 2 mov r4, r0
+++004a 4 bl <nand_deselect>
+++004e 2 mov r0, r4
+++0050 2 pop {r3, r4, r5, r6, r7, pc}
+++0052 2 nop
+++0054 4 .word str:'SPL: U-Boot copy at 0x%x bad (%d), trying 0x%x\n'

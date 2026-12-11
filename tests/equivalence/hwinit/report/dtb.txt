@@ -1,0 +1,235 @@
+# control DTB, proven vs new
+
+## per node and property
+EXPECTED-DIFF    /soc/nand-controller@1c03000/nand@0 : nand-ecc-step-size
+    proven: None
+    new:    <0x400>
+    P1: 1024-byte ECC steps, as Linux
+EXPECTED-DIFF    /soc/nand-controller@1c03000/nand@0 : nand-ecc-strength
+    proven: None
+    new:    <0x28>
+    P1: BCH 40 bit, as Linux writes the UBI partition
+EXPECTED-DIFF    /soc/nand-controller@1c03000/nand@0 : nand-on-flash-bbt
+    proven: None
+    new:    
+    P1: use Linux's bad-block table (with P4 read-only)
+
+## every node, category
+
+other            /
+chosen/aliases   /aliases
+chosen/aliases   /chosen
+chosen/aliases   /chosen/framebuffer-lcd0-hdmi
+chosen/aliases   /chosen/framebuffer-lcd0
+chosen/aliases   /chosen/framebuffer-lcd0-tve0
+cpus             /cpus
+cpus             /cpus/cpu@0
+cpus             /cpus/cpu@1
+other            /thermal-zones
+other            /thermal-zones/cpu-thermal
+other            /thermal-zones/cpu-thermal/cooling-maps
+other            /thermal-zones/cpu-thermal/cooling-maps/map0
+other            /thermal-zones/cpu-thermal/trips
+other            /thermal-zones/cpu-thermal/trips/cpu_alert0
+other            /thermal-zones/cpu-thermal/trips/cpu_crit
+other            /reserved-memory
+other            /reserved-memory/default-pool
+other            /timer
+other            /pmu
+clocks           /clocks
+clocks           /clocks/clk-24M
+clocks           /clocks/clk-32k
+clocks           /clocks/clk-mii-phy-tx
+clocks           /clocks/clk-gmac-int-tx
+clocks           /clocks/clk@1c20164
+other            /display-engine
+other            /soc
+other            /soc/system-control@1c00000
+other            /soc/system-control@1c00000/sram@0
+other            /soc/system-control@1c00000/sram@0/sram-section@8000
+other            /soc/system-control@1c00000/sram@10000
+other            /soc/system-control@1c00000/sram@10000/sram-section@0
+other            /soc/system-control@1c00000/sram@1d00000
+other            /soc/system-control@1c00000/sram@1d00000/sram-section@0
+other            /soc/interrupt-controller@1c00030
+other            /soc/dma-controller@1c02000
+NAND             /soc/nand-controller@1c03000
+NAND             /soc/nand-controller@1c03000/nand@0   <- differs
+other            /soc/spi@1c05000
+other            /soc/spi@1c06000
+other            /soc/csi@1c09000
+other            /soc/ethernet@1c0b000
+other            /soc/mdio@1c0b080
+other            /soc/lcd-controller@1c0c000
+other            /soc/lcd-controller@1c0c000/ports
+other            /soc/lcd-controller@1c0c000/ports/port@0
+other            /soc/lcd-controller@1c0c000/ports/port@0/endpoint@0
+other            /soc/lcd-controller@1c0c000/ports/port@0/endpoint@1
+other            /soc/lcd-controller@1c0c000/ports/port@1
+other            /soc/lcd-controller@1c0c000/ports/port@1/endpoint@1
+other            /soc/lcd-controller@1c0d000
+other            /soc/lcd-controller@1c0d000/ports
+other            /soc/lcd-controller@1c0d000/ports/port@0
+other            /soc/lcd-controller@1c0d000/ports/port@0/endpoint@0
+other            /soc/lcd-controller@1c0d000/ports/port@0/endpoint@1
+other            /soc/lcd-controller@1c0d000/ports/port@1
+other            /soc/lcd-controller@1c0d000/ports/port@1/endpoint@1
+other            /soc/video-codec@1c0e000
+MMC              /soc/mmc@1c0f000
+MMC              /soc/mmc@1c10000
+MMC              /soc/mmc@1c11000
+MMC              /soc/mmc@1c12000
+MMC              /soc/mmc@1c12000/wifi@1
+other            /soc/usb@1c13000
+other            /soc/phy@1c13400
+other            /soc/usb@1c14000
+other            /soc/usb@1c14400
+other            /soc/crypto-engine@1c15000
+other            /soc/hdmi@1c16000
+other            /soc/hdmi@1c16000/ports
+other            /soc/hdmi@1c16000/ports/port@0
+other            /soc/hdmi@1c16000/ports/port@0/endpoint@0
+other            /soc/hdmi@1c16000/ports/port@0/endpoint@1
+other            /soc/hdmi@1c16000/ports/port@1
+other            /soc/hdmi@1c16000/ports/port@1/endpoint
+other            /soc/spi@1c17000
+other            /soc/sata@1c18000
+other            /soc/usb@1c1c000
+other            /soc/usb@1c1c400
+other            /soc/csi@1c1d000
+other            /soc/spi@1c1f000
+clocks           /soc/clock@1c20000
+pinctrl          /soc/pinctrl@1c20800
+pinctrl          /soc/pinctrl@1c20800/clk-out-a-pin
+pinctrl          /soc/pinctrl@1c20800/gmac-rgmii-pins
+pinctrl          /soc/pinctrl@1c20800/i2c0-pins
+pinctrl          /soc/pinctrl@1c20800/i2c1-pins
+pinctrl          /soc/pinctrl@1c20800/i2c2-pins
+pinctrl          /soc/pinctrl@1c20800/i2c3-pins
+pinctrl          /soc/pinctrl@1c20800/ir0-rx-pin
+pinctrl          /soc/pinctrl@1c20800/mmc0-pins
+pinctrl          /soc/pinctrl@1c20800/mmc2-pins
+pinctrl          /soc/pinctrl@1c20800/mmc3-pins
+pinctrl          /soc/pinctrl@1c20800/pwm0-pin
+pinctrl          /soc/pinctrl@1c20800/pwm1-pin
+pinctrl          /soc/pinctrl@1c20800/spdif-tx-pin
+pinctrl          /soc/pinctrl@1c20800/uart0-pb-pins
+pinctrl          /soc/pinctrl@1c20800/uart2-pi-pins
+pinctrl          /soc/pinctrl@1c20800/uart2-cts-rts-pi-pins
+other            /soc/timer@1c20c00
+other            /soc/watchdog@1c20c90
+other            /soc/rtc@1c20d00
+other            /soc/pwm@1c20e00
+other            /soc/spdif@1c21000
+other            /soc/ir@1c21800
+other            /soc/ir@1c21c00
+other            /soc/i2s@1c22000
+other            /soc/i2s@1c22400
+other            /soc/lradc@1c22800
+other            /soc/codec@1c22c00
+other            /soc/eeprom@1c23800
+other            /soc/i2s@1c24400
+other            /soc/rtp@1c25000
+UART             /soc/serial@1c28000
+UART             /soc/serial@1c28400
+UART             /soc/serial@1c28800
+UART             /soc/serial@1c28800/bluetooth
+UART             /soc/serial@1c28c00
+UART             /soc/serial@1c29000
+UART             /soc/serial@1c29400
+UART             /soc/serial@1c29800
+UART             /soc/serial@1c29c00
+other            /soc/ps2@1c2a000
+other            /soc/ps2@1c2a400
+I2C              /soc/i2c@1c2ac00
+PMIC/regulators  /soc/i2c@1c2ac00/pmic@34
+PMIC/regulators  /soc/i2c@1c2ac00/pmic@34/ac-power
+PMIC/regulators  /soc/i2c@1c2ac00/pmic@34/adc
+PMIC/regulators  /soc/i2c@1c2ac00/pmic@34/gpio
+PMIC/regulators  /soc/i2c@1c2ac00/pmic@34/battery-power
+PMIC/regulators  /soc/i2c@1c2ac00/pmic@34/regulators
+PMIC/regulators  /soc/i2c@1c2ac00/pmic@34/regulators/dcdc2
+PMIC/regulators  /soc/i2c@1c2ac00/pmic@34/regulators/dcdc3
+PMIC/regulators  /soc/i2c@1c2ac00/pmic@34/regulators/ldo1
+PMIC/regulators  /soc/i2c@1c2ac00/pmic@34/regulators/ldo2
+PMIC/regulators  /soc/i2c@1c2ac00/pmic@34/regulators/ldo3
+PMIC/regulators  /soc/i2c@1c2ac00/pmic@34/regulators/ldo4
+PMIC/regulators  /soc/i2c@1c2ac00/pmic@34/regulators/ldo5
+PMIC/regulators  /soc/i2c@1c2ac00/pmic@34/usb-power
+I2C              /soc/i2c@1c2b000
+I2C              /soc/i2c@1c2b400
+I2C              /soc/i2c@1c2b800
+other            /soc/can@1c2bc00
+I2C              /soc/i2c@1c2c000
+other            /soc/gpu@1c40000
+other            /soc/ethernet@1c50000
+other            /soc/ethernet@1c50000/mdio
+other            /soc/ethernet@1c50000/mdio/ethernet-phy@1
+other            /soc/hstimer@1c60000
+other            /soc/interrupt-controller@1c81000
+other            /soc/display-frontend@1e00000
+other            /soc/display-frontend@1e00000/ports
+other            /soc/display-frontend@1e00000/ports/port@1
+other            /soc/display-frontend@1e00000/ports/port@1/endpoint@0
+other            /soc/display-frontend@1e00000/ports/port@1/endpoint@1
+other            /soc/display-frontend@1e20000
+other            /soc/display-frontend@1e20000/ports
+other            /soc/display-frontend@1e20000/ports/port@1
+other            /soc/display-frontend@1e20000/ports/port@1/endpoint@0
+other            /soc/display-frontend@1e20000/ports/port@1/endpoint@1
+other            /soc/display-backend@1e40000
+other            /soc/display-backend@1e40000/ports
+other            /soc/display-backend@1e40000/ports/port@0
+other            /soc/display-backend@1e40000/ports/port@0/endpoint@0
+other            /soc/display-backend@1e40000/ports/port@0/endpoint@1
+other            /soc/display-backend@1e40000/ports/port@1
+other            /soc/display-backend@1e40000/ports/port@1/endpoint@0
+other            /soc/display-backend@1e40000/ports/port@1/endpoint@1
+other            /soc/display-backend@1e60000
+other            /soc/display-backend@1e60000/ports
+other            /soc/display-backend@1e60000/ports/port@0
+other            /soc/display-backend@1e60000/ports/port@0/endpoint@0
+other            /soc/display-backend@1e60000/ports/port@0/endpoint@1
+other            /soc/display-backend@1e60000/ports/port@1
+other            /soc/display-backend@1e60000/ports/port@1/endpoint@0
+other            /soc/display-backend@1e60000/ports/port@1/endpoint@1
+other            /ahci-5v
+other            /usb0-vbus
+other            /usb1-vbus
+other            /usb2-vbus
+other            /vcc3v0
+other            /vcc3v3
+other            /vcc5v0
+other            /hdmi-connector
+other            /hdmi-connector/port
+other            /hdmi-connector/port/endpoint
+other            /leds
+other            /leds/led-0
+other            /leds/led-1
+other            /leds/led-2
+other            /leds/led-3
+other            /mmc3_pwrseq
+other            /sound
+other            /sound/simple-audio-card,cpu
+other            /sound/simple-audio-card,codec
+other            /spdif-out
+other            /binman
+other            /binman/u-boot-sunxi-with-spl
+other            /binman/u-boot-sunxi-with-spl/blob
+other            /binman/u-boot-sunxi-with-spl/u-boot-img
+other            /__symbols__
+
+## dtc -s decompiled, diff -u
+
+--- proven (dts/dt.dtb)
++++ new (u-boot.dtb)
+@@ -1182,6 +1182,9 @@
+ 			nand@0 {
+ 				allwinner,rb = <0x00>;
+ 				nand-ecc-mode = "hw";
++				nand-ecc-step-size = <0x400>;
++				nand-ecc-strength = <0x28>;
++				nand-on-flash-bbt;
+ 				reg = <0x00>;
+ 			};
+ 		};

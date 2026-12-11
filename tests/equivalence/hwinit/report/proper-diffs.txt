@@ -1,0 +1,22 @@
+### env_get_location (board/sunxi/board.c) CODE
+first difference: size 28 -> 10 bytes, 13 -> 5 instructions/words
+--- proven
++++ new
+@@ -1,13 +1,5 @@
+ +0000 2 cmp r1, #1
+-+0002 2 push {r4, lr}
+-+0004 2 mov r4, r1
+-+0006 2 ble.n <.+0xc>
+-+0008 2 movs r0, #0
+-+000a 2 pop {r4, pc}
+-+000c 4 bl <sunxi_get_boot_device>
+-+0010 2 cmp r0, #8
+-+0012 2 beq.n <.+0x18>
+-+0014 2 cmp r4, #0
+-+0016 2 bne.n <.+0x8>
+-+0018 2 movs r0, #3
+-+001a 2 b.n <.+0xa>
+++0002 2 ite le
+++0004 2 movle r0, #12
+++0006 2 movgt r0, #0
+++0008 2 bx lr

@@ -1,0 +1,235 @@
+# U-Boot proper, other files: differences with attribution (INFO)
+
+ONLY-B   current_mtd_partnum                      -                                        no line info (compiler/linker object)
+CODE     default_environment                      -                                        P3 environment
+CODE     env_help_text                            -                                        ENV_IS_NOWHERE (help text)
+ONLY-B   last_parts                               -                                        no line info (compiler/linker object)
+SIZE     manufacturer                             -                                        no line info (compiler/linker object)
+ONLY-B   manufacturer#2                           -                                        no line info (compiler/linker object)
+CODE     nand_help_text                           -                                        CMD_NAND_TRIMFFS/CMD_MTDPARTS (help text)
+CODE     version_string                           -                                        version string
+CODE     do_bootm_states                          boot/bootm.c                             SYS_BOOTM_LEN / FIT_VERBOSE
+CODE     do_bootm_netbsd                          boot/bootm_os.c                          SYS_BOOTM_LEN / FIT_VERBOSE
+CODE     do_bootm_plan9                           boot/bootm_os.c                          SYS_BOOTM_LEN / FIT_VERBOSE
+CODE     do_bootm_qnxelf                          boot/bootm_os.c                          SYS_BOOTM_LEN / FIT_VERBOSE
+CODE     do_bootm_rtems                           boot/bootm_os.c                          SYS_BOOTM_LEN / FIT_VERBOSE
+CODE     do_bootm_vxworks                         boot/bootm_os.c                          SYS_BOOTM_LEN / FIT_VERBOSE
+ONLY-B   bootretry_dont_retry                     boot/bootretry.c                         BOOT_RETRY
+ONLY-B   bootretry_init_cmd_timeout               boot/bootretry.c                         BOOT_RETRY
+ONLY-B   bootretry_reset_cmd_timeout              boot/bootretry.c                         BOOT_RETRY
+ONLY-B   bootretry_tstc_timeout                   boot/bootretry.c                         BOOT_RETRY
+ONLY-B   endtime                                  boot/bootretry.c                         BOOT_RETRY
+ONLY-B   retry_time                               boot/bootretry.c                         BOOT_RETRY
+CODE     image_decomp                             boot/image.c                             FIT_VERBOSE
+CODE     label_boot                               boot/pxe_utils.c                         P10 / P12 extlinux
+CODE     parse_pxefile_top                        boot/pxe_utils.c                         P10 / P12 extlinux
+STRINGS  _u_boot_list_2_cmd_2_erase               cmd/flash.c                              CMD_MTDPARTS (help text)
+CODE     mod_i2c_mem.isra                         cmd/i2c.c                                BOOT_RETRY (readline timeout)
+CODE     mtd_arg_off                              cmd/legacy-mtd-utils.c                   CMD_MTDPARTS
+CODE     mtd_arg_off_size                         cmd/legacy-mtd-utils.c                   CMD_MTDPARTS
+CODE     mod_mem.part                             cmd/mem.c                                BOOT_RETRY (readline timeout)
+ONLY-A   _u_boot_list_2_cmd_2_mtd                 cmd/mtd.c                                CMD_MTD=n
+ONLY-A   complete_mtd                             cmd/mtd.c                                CMD_MTD=n
+ONLY-A   do_mtd                                   cmd/mtd.c                                CMD_MTD=n
+ONLY-A   do_mtd_bad                               cmd/mtd.c                                CMD_MTD=n
+ONLY-A   do_mtd_erase                             cmd/mtd.c                                CMD_MTD=n
+ONLY-A   do_mtd_io                                cmd/mtd.c                                CMD_MTD=n
+ONLY-A   do_mtd_list                              cmd/mtd.c                                CMD_MTD=n
+ONLY-A   get_mtd_by_name                          cmd/mtd.c                                CMD_MTD=n
+ONLY-A   mtd_dump_buf                             cmd/mtd.c                                CMD_MTD=n
+ONLY-A   mtd_help_text                            cmd/mtd.c                                CMD_MTD=n
+ONLY-A   mtd_is_aligned_with_block_size.isra      cmd/mtd.c                                CMD_MTD=n
+ONLY-A   mtd_is_aligned_with_min_io_size.isra     cmd/mtd.c                                CMD_MTD=n
+ONLY-A   mtd_len_to_pages.isra                    cmd/mtd.c                                CMD_MTD=n
+ONLY-A   mtd_name_complete                        cmd/mtd.c                                CMD_MTD=n
+ONLY-A   mtd_show_parts                           cmd/mtd.c                                CMD_MTD=n
+ONLY-A   mtd_subcmds                              cmd/mtd.c                                CMD_MTD=n
+ONLY-B   _u_boot_list_2_cmd_2_chpart              cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   _u_boot_list_2_cmd_2_mtdparts            cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   current_mtd_dev                          cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   current_save                             cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   device_del.isra                          cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   device_delall.constprop.isra             cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   device_find                              cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   device_parse                             cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   devices                                  cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   do_chpart                                cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   do_mtdparts                              cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   env_get_mtdparts                         cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   find_dev_and_part                        cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   generate_mtdparts_save.constprop         cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   get_mtd_info                             cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   index_partitions                         cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   initialized.0                            cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   last_ids                                 cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   last_partition                           cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   memsize_format                           cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   memsize_parse                            cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   mtd_devices_init.isra                    cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   mtd_id_parse                             cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   mtd_part_info                            cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   mtdids                                   cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   mtdparts_help_text                       cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   mtdparts_init                            cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   part_delall                              cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   part_sort_add                            cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   part_validate                            cmd/mtdparts.c                           CMD_MTDPARTS
+ONLY-B   use_defaults                             cmd/mtdparts.c                           CMD_MTDPARTS
+CODE     do_nand                                  cmd/nand.c                               CMD_NAND_TRIMFFS=n / CMD_MTDPARTS
+CODE     do_nandboot                              cmd/nand.c                               CMD_NAND_TRIMFFS=n / CMD_MTDPARTS
+ONLY-B   nand_load_image                          cmd/nand.c                               CMD_NAND_TRIMFFS=n / CMD_MTDPARTS
+ONLY-A   _u_boot_list_2_cmd_2_saveenv             cmd/nvedit.c                             ENV_IS_NOWHERE
+CODE     cmd_env_sub                              cmd/nvedit.c                             ENV_IS_NOWHERE
+CODE     do_env                                   cmd/nvedit.c                             ENV_IS_NOWHERE
+ONLY-A   do_env_save                              cmd/nvedit.c                             ENV_IS_NOWHERE
+CODE     autoboot_command                         common/autoboot.c                        AUTOBOOT_KEYED / BOOT_RETRY
+CODE     bootdelay_process                        common/autoboot.c                        AUTOBOOT_KEYED / BOOT_RETRY
+CODE     file_get                                 common/cli_hush.c                        BOOT_RETRY (readline timeout)
+CODE     cli_readline_into_buffer                 common/cli_readline.c                    BOOT_RETRY (readline timeout)
+STRINGS  fdt_chosen                               common/fdt_support.c                     version string
+CODE     main_loop                                common/main.c                            BOOT_RETRY
+STRINGS  getvar_version_bootloader                drivers/fastboot/fb_getvar.c             version string / CMD_MTDPARTS
+ONLY-A   mmc_get_env_dev                          drivers/mmc/mmc.c                        ENV_IS_IN_FAT=n (mmc_get_env_dev)
+STRINGS  get_mtdids                               drivers/mtd/mtd_uboot.c                  MTDIDS/MTDPARTS_DEFAULT
+STRINGS  mtd_probe_devices                        drivers/mtd/mtd_uboot.c                  MTDIDS/MTDPARTS_DEFAULT
+ONLY-B   nand_block_checkbad                      drivers/mtd/nand/raw/nand_base.c         proven ct3 "checkbad returns 0" hack vs P4 + nand-on-flash-bbt
+CODE     nand_block_isbad                         drivers/mtd/nand/raw/nand_base.c         proven ct3 "checkbad returns 0" hack vs P4 + nand-on-flash-bbt
+CODE     nand_block_markbad                       drivers/mtd/nand/raw/nand_base.c         proven ct3 "checkbad returns 0" hack vs P4 + nand-on-flash-bbt
+CODE     nand_detect                              drivers/mtd/nand/raw/nand_base.c         proven ct3 "checkbad returns 0" hack vs P4 + nand-on-flash-bbt
+CODE     nand_erase_nand                          drivers/mtd/nand/raw/nand_base.c         proven ct3 "checkbad returns 0" hack vs P4 + nand-on-flash-bbt
+CODE     nand_fill_oob                            drivers/mtd/nand/raw/nand_base.c         proven ct3 "checkbad returns 0" hack vs P4 + nand-on-flash-bbt
+CODE     nand_scan_tail                           drivers/mtd/nand/raw/nand_base.c         proven ct3 "checkbad returns 0" hack vs P4 + nand-on-flash-bbt
+CODE     nand_transfer_oob                        drivers/mtd/nand/raw/nand_base.c         proven ct3 "checkbad returns 0" hack vs P4 + nand-on-flash-bbt
+CODE     nand_wait                                drivers/mtd/nand/raw/nand_base.c         proven ct3 "checkbad returns 0" hack vs P4 + nand-on-flash-bbt
+ONLY-A   create_bbt                               drivers/mtd/nand/raw/nand_bbt.c          P4 read-only BBT
+CODE     nand_default_bbt                         drivers/mtd/nand/raw/nand_bbt.c          P4 read-only BBT
+ONLY-B   nand_isbad_bbt                           drivers/mtd/nand/raw/nand_bbt.c          P4 read-only BBT
+CODE     nand_update_bbt                          drivers/mtd/nand/raw/nand_bbt.c          P4 read-only BBT
+CODE     verify_bbt_descr                         drivers/mtd/nand/raw/nand_bbt.c          P4 read-only BBT
+ONLY-A   write_bbt                                drivers/mtd/nand/raw/nand_bbt.c          P4 read-only BBT
+CODE     nand_write_skip_bad                      drivers/mtd/nand/raw/nand_util.c         CMD_NAND_TRIMFFS=n
+ONLY-A   manufacturer                             drivers/usb/gadget/g_dnl.c               version string
+CODE     ehci_submit_control_msg                  drivers/usb/host/ehci-hcd.c              not attributed (not hardware init)
+ONLY-A   env_export                               env/common.c                             ENV_IS_NOWHERE, P3
+ONLY-A   env_import                               env/common.c                             ENV_IS_NOWHERE, P3
+CODE     env_relocate                             env/common.c                             ENV_IS_NOWHERE, P3
+CODE     env_set_default                          env/common.c                             ENV_IS_NOWHERE, P3
+CODE     env_set_default_vars                     env/common.c                             ENV_IS_NOWHERE, P3
+ONLY-A   env_save                                 env/env.c                                ENV_IS_NOWHERE, P3
+ONLY-A   _u_boot_list_2_env_driver_2_fat          env/fat.c                                ENV_IS_NOWHERE, P3
+ONLY-A   env_fat_get_dev_part                     env/fat.c                                ENV_IS_NOWHERE, P3
+ONLY-A   env_fat_get_intf                         env/fat.c                                ENV_IS_NOWHERE, P3
+ONLY-A   env_fat_load                             env/fat.c                                ENV_IS_NOWHERE, P3
+ONLY-A   env_fat_save                             env/fat.c                                ENV_IS_NOWHERE, P3
+ONLY-A   part_str.0                               env/fat.c                                ENV_IS_NOWHERE, P3
+ONLY-B   _u_boot_list_2_env_driver_2_nowhere      env/nowhere.c                            ENV_IS_NOWHERE, P3
+ONLY-B   env_nowhere_init                         env/nowhere.c                            ENV_IS_NOWHERE, P3
+ONLY-B   env_nowhere_load                         env/nowhere.c                            ENV_IS_NOWHERE, P3
+ONLY-A   file_fat_read                            fs/fat/fat.c                             ENV_IS_IN_FAT=n
+CODE     ubifs_read_superblock                    fs/ubifs/sb.c                            P8 / P11a / P11b UBIFS
+CODE     ubifs_iget                               fs/ubifs/super.c                         P8 / P11a / P11b UBIFS
+CODE     ubifs_mount                              fs/ubifs/super.c                         P8 / P11a / P11b UBIFS
+CODE     ubifs_umount                             fs/ubifs/super.c                         P8 / P11a / P11b UBIFS
+CODE     compr_init                               fs/ubifs/ubifs.c                         P8 / P11a / P11b UBIFS
+SIZE     ubifs_compressors                        fs/ubifs/ubifs.c                         P8 / P11a / P11b UBIFS
+CODE     ubifs_compressors_init                   fs/ubifs/ubifs.c                         P8 / P11a / P11b UBIFS
+CODE     ubifs_decompress                         fs/ubifs/ubifs.c                         P8 / P11a / P11b UBIFS
+CODE     ubifs_exists                             fs/ubifs/ubifs.c                         P8 / P11a / P11b UBIFS
+CODE     ubifs_findfile                           fs/ubifs/ubifs.c                         P8 / P11a / P11b UBIFS
+CODE     ubifs_ls                                 fs/ubifs/ubifs.c                         P8 / P11a / P11b UBIFS
+CODE     ubifs_read                               fs/ubifs/ubifs.c                         P8 / P11a / P11b UBIFS
+CODE     ubifs_size                               fs/ubifs/ubifs.c                         P8 / P11a / P11b UBIFS
+CODE     uboot_ubifs_umount                       fs/ubifs/ubifs.c                         P8 / P11a / P11b UBIFS
+ONLY-B   zstd_compr                               fs/ubifs/ubifs.c                         P8 / P11a / P11b UBIFS
+ONLY-B   zstd_decompress_wrapper                  fs/ubifs/ubifs.c                         P8 / P11a / P11b UBIFS
+ONLY-B   abuf_init_set                            lib/abuf.c                               P8 zstd (abuf wrapper)
+STRINGS  smbios_write_type0                       lib/smbios.c                             version string
+ONLY-B   xxh64_digest                             lib/xxhash.c                             P8 zstd (XXHASH)
+ONLY-B   xxh64_reset                              lib/xxhash.c                             P8 zstd (XXHASH)
+ONLY-B   xxh64_update                             lib/xxhash.c                             P8 zstd (XXHASH)
+ONLY-B   BIT_initDStream                          lib/zstd/bitstream.h                     P8 zstd
+ONLY-B   BIT_initDStream#2                        lib/zstd/bitstream.h                     P8 zstd
+ONLY-B   BIT_reloadDStream                        lib/zstd/bitstream.h                     P8 zstd
+ONLY-B   BIT_reloadDStream#2                      lib/zstd/bitstream.h                     P8 zstd
+ONLY-B   BIT_reloadDStream#3                      lib/zstd/bitstream.h                     P8 zstd
+ONLY-B   LL_base.2                                lib/zstd/decompress.c                    P8 zstd
+ONLY-B   LL_defaultDTable                         lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ML_base.3                                lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ML_defaultDTable                         lib/zstd/decompress.c                    P8 zstd
+ONLY-B   OF_base.4                                lib/zstd/decompress.c                    P8 zstd
+ONLY-B   OF_defaultDTable                         lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_DStreamWorkspaceBound               lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_buildSeqTable.constprop             lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_checkContinuity                     lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_createDCtx_advanced                 lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_decodeFrameHeader                   lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_decodeLiteralsBlock                 lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_decodeSeqHeaders                    lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_decompressBegin                     lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_decompressBegin_usingDict           lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_decompressBlock_internal            lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_decompressContinue                  lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_decompressMultiFrame                lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_decompressStream                    lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_decompress_usingDDict               lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_execSequenceLast7.isra              lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_findFrameCompressedSize             lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_frameHeaderSize                     lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_freeDCtx                            lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_freeDDict                           lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_freeDStream                         lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_getFrameParams                      lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_getcBlockSize                       lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_initDStream                         lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_loadEntropy                         lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_nextInputType                       lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_refDDict                            lib/zstd/decompress.c                    P8 zstd
+ONLY-B   ZSTD_resetDStream                        lib/zstd/decompress.c                    P8 zstd
+ONLY-B   dec32table.0                             lib/zstd/decompress.c                    P8 zstd
+ONLY-B   dec64table.1                             lib/zstd/decompress.c                    P8 zstd
+ONLY-B   FSE_readNCount                           lib/zstd/entropy_common.c                P8 zstd
+ONLY-B   HUF_isError                              lib/zstd/entropy_common.c                P8 zstd
+ONLY-B   HUF_readStats_wksp                       lib/zstd/entropy_common.c                P8 zstd
+ONLY-B   FSE_decodeSymbol                         lib/zstd/fse.h                           P8 zstd
+ONLY-B   FSE_decodeSymbolFast                     lib/zstd/fse.h                           P8 zstd
+ONLY-B   FSE_initDState                           lib/zstd/fse.h                           P8 zstd
+ONLY-B   FSE_initDState#2                         lib/zstd/fse.h                           P8 zstd
+ONLY-B   FSE_updateState                          lib/zstd/fse.h                           P8 zstd
+ONLY-B   FSE_buildDTable_rle                      lib/zstd/fse_decompress.c                P8 zstd
+ONLY-B   FSE_buildDTable_wksp                     lib/zstd/fse_decompress.c                P8 zstd
+ONLY-B   FSE_decompress_usingDTable               lib/zstd/fse_decompress.c                P8 zstd
+ONLY-B   FSE_decompress_wksp                      lib/zstd/fse_decompress.c                P8 zstd
+ONLY-B   HUF_decodeLastSymbolX4.isra              lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_decodeSymbolX2                       lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_decodeSymbolX4                       lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_decompress1X2_DCtx_wksp              lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_decompress1X2_usingDTable_internal   lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_decompress1X4_usingDTable_internal   lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_decompress1X_usingDTable             lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_decompress4X2_DCtx_wksp              lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_decompress4X2_usingDTable_internal   lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_decompress4X4_DCtx_wksp              lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_decompress4X4_usingDTable_internal   lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_decompress4X_hufOnly_wksp            lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_decompress4X_usingDTable             lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_getDTableDesc                        lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_readDTableX2_wksp                    lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_readDTableX4_wksp                    lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   HUF_selectDecoder                        lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   algoTime                                 lib/zstd/huf_decompress.c                P8 zstd
+ONLY-B   ZSTD_readLE32                            lib/zstd/mem.h                           P8 zstd
+ONLY-B   ZSTD_readLE32#2                          lib/zstd/mem.h                           P8 zstd
+ONLY-B   ZSTD_readLE32#3                          lib/zstd/mem.h                           P8 zstd
+ONLY-B   ZSTD_readLE32#4                          lib/zstd/mem.h                           P8 zstd
+ONLY-B   zstd_decompress                          lib/zstd/zstd.c                          P8 zstd
+ONLY-B   ZSTD_free                                lib/zstd/zstd_common.c                   P8 zstd
+ONLY-B   ZSTD_initStack                           lib/zstd/zstd_common.c                   P8 zstd
+ONLY-B   ZSTD_malloc                              lib/zstd/zstd_common.c                   P8 zstd
+ONLY-B   ZSTD_stackAlloc                          lib/zstd/zstd_common.c                   P8 zstd
+ONLY-B   ZSTD_stackFree                           lib/zstd/zstd_common.c                   P8 zstd
+ONLY-B   LL_bits                                  lib/zstd/zstd_internal.h                 P8 zstd
+ONLY-B   ML_bits                                  lib/zstd/zstd_internal.h                 P8 zstd
+ONLY-B   ZSTD_did_fieldSize                       lib/zstd/zstd_internal.h                 P8 zstd
+ONLY-B   ZSTD_fcs_fieldSize                       lib/zstd/zstd_internal.h                 P8 zstd
+ONLY-B   ZSTD_wildcopy                            lib/zstd/zstd_internal.h                 P8 zstd
+ONLY-B   repStartValue                            lib/zstd/zstd_internal.h                 P8 zstd

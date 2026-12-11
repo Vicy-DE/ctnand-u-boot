@@ -1,0 +1,163 @@
+# proven spl_nand_load_image
++0000 4 stmdb sp!, {r4, r5, r6, r7, r8, lr}
++0004 2 sub sp, #32
++0006 2 mov r5, r0
++0008 2 mov r8, r1
++000a 4 bl <nand_init>
++000e 2 movs r1, #64
++0010 2 movs r0, #0
++0012 4 bl <spl_get_load_buffer>
++0016 2 mov r6, r0
++0018 4 bl <spl_nand_get_uboot_raw_page>
++001c 2 mov r7, r0
++001e 4 bl <nand_get_mtd>
++0022 2 mov r2, r6
++0024 2 movs r1, #64
++0026 2 mov r0, r7
++0028 4 bl <nand_spl_load_image>
++002c 2 mov r4, r0
++002e 2 cbnz r0, <.+0x56>
++0030 2 ldr r2, [r6, #0]
++0032 2 ldr r3, [pc, #76] ; <.+0x80>
++0034 2 cmp r2, r3
++0036 2 bne.n <.+0x62>
++0038 2 movs r3, #1
++003a 2 str r3, [sp, #20]
++003c 2 ldr r3, [pc, #68] ; <.+0x84>
++003e 2 str r0, [sp, #12]
++0040 2 str r0, [sp, #16]
++0042 2 str r0, [sp, #24]
++0044 2 str r3, [sp, #28]
++0046 2 mov r1, r8
++0048 2 mov r3, r7
++004a 2 mov r0, r5
++004c 2 str r6, [sp, #0]
++004e 2 add r2, sp, #12
++0050 4 bl <spl_load_legacy_img>
++0054 2 mov r4, r0
++0056 4 bl <nand_deselect>
++005a 2 mov r0, r4
++005c 2 add sp, #32
++005e 4 ldmia.w sp!, {r4, r5, r6, r7, r8, pc}
++0062 2 mov r2, r6
++0064 2 mov r1, r8
++0066 2 mov r0, r5
++0068 4 bl <spl_parse_image_header>
++006c 2 mov r4, r0
++006e 2 cmp r0, #0
++0070 2 bne.n <.+0x56>
++0072 2 mov r0, r7
++0074 2 ldr r2, [r5, #8]
++0076 2 ldr r1, [r5, #24]
++0078 4 bl <nand_spl_load_image>
++007c 2 b.n <.+0x54>
++007e 2 nop
++0080 4 .word 0x56190527
++0084 4 .word sym:'spl_nand_legacy_read|thumb'
+
+# new spl_nand_load_image
++0000 2 push {r3, r4, r5, r6, r7, lr}
++0002 2 mov r5, r0
++0004 2 mov r6, r1
++0006 4 bl <nand_init>
++000a 2 movs r1, #64
++000c 2 movs r0, #0
++000e 4 bl <spl_get_load_buffer>
++0012 2 mov r7, r0
++0014 4 bl <spl_nand_get_uboot_raw_page>
++0018 2 mov r3, r7
++001a 2 mov r2, r0
++001c 2 mov r1, r6
++001e 2 mov r0, r5
++0020 4 bl <spl_nand_load_copy>
++0024 2 mov r4, r0
++0026 2 cbz r0, <.+0x4a>
++0028 4 bl <spl_nand_get_uboot_raw_page>
++002c 2 mov r2, r4
++002e 2 mov r1, r0
++0030 4 mov.w r3, #12582912
++0034 2 ldr r0, [pc, #28] ; <.+0x54>
++0036 4 bl <printf>
++003a 2 mov r3, r7
++003c 4 mov.w r2, #12582912
++0040 2 mov r1, r6
++0042 2 mov r0, r5
++0044 4 bl <spl_nand_load_copy>
++0048 2 mov r4, r0
++004a 4 bl <nand_deselect>
++004e 2 mov r0, r4
++0050 2 pop {r3, r4, r5, r6, r7, pc}
++0052 2 nop
++0054 4 .word str:'SPL: U-Boot copy at 0x%x bad (%d), trying 0x%x\n'
+
+# new spl_nand_load_copy
++0000 4 stmdb sp!, {r4, r5, r6, r7, r8, lr}
++0004 2 mov r6, r3
++0006 2 movs r3, #0
++0008 2 mov r7, r2
++000a 2 sub sp, #32
++000c 2 str r3, [r0, #40]
++000e 2 mov r8, r1
++0010 2 mov r5, r0
++0012 4 bl <nand_get_mtd>
++0016 2 mov r2, r6
++0018 2 movs r1, #64
++001a 2 mov r0, r7
++001c 4 bl <nand_spl_load_image>
++0020 2 mov r4, r0
++0022 2 cbnz r0, <.+0x66>
++0024 2 ldr r2, [r6, #0]
++0026 2 ldr r3, [pc, #100] ; <.+0x8c>
++0028 2 cmp r2, r3
++002a 2 bne.n <.+0x6e>
++002c 2 movs r3, #1
++002e 2 str r3, [sp, #20]
++0030 2 ldr r3, [pc, #92] ; <.+0x90>
++0032 2 str r0, [sp, #12]
++0034 2 str r0, [sp, #16]
++0036 2 str r0, [sp, #24]
++0038 2 str r3, [sp, #28]
++003a 2 mov r1, r8
++003c 2 mov r3, r7
++003e 2 mov r0, r5
++0040 2 str r6, [sp, #0]
++0042 2 add r2, sp, #12
++0044 4 bl <spl_load_legacy_img>
++0048 2 mov r4, r0
++004a 2 cbnz r0, <.+0x66>
++004c 2 ldr r2, [r5, #40]
++004e 2 cbz r2, <.+0x66>
++0050 4 mov.w r3, #65536
++0054 2 ldr r1, [r5, #36]
++0056 4 bl <crc32_wd>
++005a 2 ldr r3, [r5, #44]
++005c 2 cmp r0, r3
++005e 2 ite ne
++0060 4 mvnne.w r4, #73
++0064 2 streq r4, [r5, #40]
++0066 2 mov r0, r4
++0068 2 add sp, #32
++006a 4 ldmia.w sp!, {r4, r5, r6, r7, r8, pc}
++006e 2 mov r2, r6
++0070 2 mov r1, r8
++0072 2 mov r0, r5
++0074 4 bl <spl_parse_image_header>
++0078 2 mov r4, r0
++007a 2 cmp r0, #0
++007c 2 bne.n <.+0x66>
++007e 2 mov r0, r7
++0080 2 ldr r2, [r5, #8]
++0082 2 ldr r1, [r5, #24]
++0084 4 bl <nand_spl_load_image>
++0088 2 b.n <.+0x48>
++008a 2 nop
++008c 4 .word 0x56190527
++0090 4 .word sym:'spl_nand_legacy_read|thumb'
+
+# proven spl_nand_get_uboot_raw_page
++0000 4 mov.w r0, #8388608
++0004 2 bx lr
+
+# new spl_nand_get_uboot_raw_page
++0000 4 mov.w r0, #8388608
++0004 2 bx lr

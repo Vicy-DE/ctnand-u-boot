@@ -1,0 +1,13 @@
+P1   PASS             Which files are the proven ones (binaries that ran on the boards)
+P2   PASS             Proven tree's .config reproduces the proven ELFs (the SPL is older than the .config)
+P3   PASS             The analysed ctnand ELFs are those of the shipped out/ctnand binaries
+C1   EXPECTED-DIFF    .config: every option, proven vs new
+C2   PASS             u-boot.cfg: #defines that are not Kconfig options (board headers)
+D1   EXPECTED-DIFF    U-Boot control device tree (appended to u-boot-dtb.bin)
+M1   EXPECTED-DIFF    SPL machine code: every function and object, proven vs new
+M2   EXPECTED-DIFF    SPL SRAM stack during board_init_f (clocks, UART, PMIC, DRAM)
+M3   EXPECTED-DIFF    U-Boot proper machine code: hardware-related files (DRAM size, clocks, PMIC, pinctrl, UART...)
+L1   EXPECTED-DIFF    SPL NAND loader: offsets, ECC/page detection, P2 fallback
+S1   EXPECTED-DIFF    Size budget: SPL vs BROM/eGON limit, U-Boot proper vs its NAND block
+R1   EXPECTED-DIFF    ctnand-rr (with P6 read-retry) vs ctnand: SPL and hardware init
+OVERALL EXPECTED-DIFF
