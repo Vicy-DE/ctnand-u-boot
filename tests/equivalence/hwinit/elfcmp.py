@@ -370,7 +370,7 @@ def listing(elf, sym):
     return out
 
 
-def compare_func(ea, sa, eb, sb):
+def compare_func(ea, sa, eb, sb, labels=('proven', 'new')):
     ba, bb = ea.read_sym(sa), eb.read_sym(sb)
     if ba == bb and sa.size == sb.size:
         return 'IDENTICAL', [], ''
@@ -406,11 +406,11 @@ def compare_func(ea, sa, eb, sb):
         return ('STRINGS' if strings else 'RELOC'), strings, ''
     import difflib
     diff = '\n'.join(difflib.unified_diff(listing(ea, sa), listing(eb, sb),
-                                          'proven', 'new', lineterm='', n=3))
+                                          labels[0], labels[1], lineterm='', n=3))
     return 'CODE', [], 'first difference: %s\n%s' % (why, diff)
 
 
-def compare_object(ea, sa, eb, sb):
+def compare_object(ea, sa, eb, sb, labels=('proven', 'new')):
     if ea.is_bss(sa) or eb.is_bss(sb):
         if ea.is_bss(sa) == eb.is_bss(sb) and sa.size == sb.size:
             return 'IDENTICAL', [], ''
@@ -441,13 +441,13 @@ def compare_object(ea, sa, eb, sb):
                 v, = struct.unpack('<I', w)
                 k = elf.ref_key(v)
                 return '0x%08x (%d)%s' % (v, v, ' [as address: %s]' % k[1] if k else '')
-            lines.append('+%04x proven %s, new %s' % (o, show(ea, wa), show(eb, wb)))
+            lines.append('+%04x %s %s, %s %s' % (o, labels[0], show(ea, wa), labels[1], show(eb, wb)))
     if sa.size != sb.size:
         lines.insert(0, 'size %d -> %d' % (sa.size, sb.size))
     return 'CODE', [], '\n'.join(lines[:60])
 
 
-def compare(ea, eb):
+def compare(ea, eb, labels=('proven', 'new')):
     """All functions and objects of two ELFs; list of Result."""
     def index(elf):
         idx = {}
@@ -485,9 +485,9 @@ def compare(ea, eb):
                               'ONLY-A', sa, None))
             continue
         if sa.type == STT_FUNC and sb.type == STT_FUNC:
-            st, strings, diff = compare_func(ea, sa, eb, sb)
+            st, strings, diff = compare_func(ea, sa, eb, sb, labels)
             out.append(Result(k, 'func', st, sa, sb, strings, diff))
         else:
-            st, strings, diff = compare_object(ea, sa, eb, sb)
+            st, strings, diff = compare_object(ea, sa, eb, sb, labels)
             out.append(Result(k, 'object', st, sa, sb, strings, diff))
     return out

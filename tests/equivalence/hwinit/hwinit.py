@@ -837,7 +837,7 @@ def check_rebuild(rep, a):
     notes = []
     for part in ('spl/u-boot-spl', 'u-boot'):
         ea, eb = elfcmp.Elf(os.path.join(T, part), T), elfcmp.Elf(os.path.join(R, part), R)
-        res = elfcmp.compare(ea, eb)
+        res = elfcmp.compare(ea, eb, ('proven', 'rebuild'))
         bad = [r for r in res if r.status != 'IDENTICAL' and not (r.name == 'version_string' and same_but_date(ea, eb, r))]
         it.add('- %s: %d symbols, %d identical%s' % (part, len(res), sum(r.status == 'IDENTICAL' for r in res),
                                                       '; differ: ' + ', '.join('%s %s' % (r.name, r.status) for r in bad) if bad else
@@ -894,7 +894,7 @@ def check_rr(rep, a, nelf_spl, ncfg):
     it.add('- .config differences: %s' % (', '.join('%s %s -> %s' % (s, fmt(ncfg.get(s)), fmt(rcfg.get(s))) for s in cd) or 'none'))
     if [s for s in cd if s != 'NAND_HYNIX_H27UCG8T2ATR_READ_RETRY']:
         it.worse(UNEXP)
-    res = elfcmp.compare(nelf_spl, elfcmp.Elf(os.path.join(R, 'spl/u-boot-spl'), R))
+    res = elfcmp.compare(nelf_spl, elfcmp.Elf(os.path.join(R, 'spl/u-boot-spl'), R), ('ctnand', 'ctnand-rr'))
     bad = [r for r in res if r.status not in OK_CODE and not (r.name == 'preloader_console_init' and r.status == 'STRINGS')]
     it.add('- SPL: %d symbols, %d identical, %d relocated only%s' % (
         len(res), sum(r.status == 'IDENTICAL' for r in res), sum(r.status == 'RELOC' for r in res),
@@ -903,7 +903,7 @@ def check_rr(rep, a, nelf_spl, ncfg):
     if bad:
         it.worse(UNEXP)
     pe = elfcmp.Elf(os.path.join(a.new_tree, 'u-boot'), a.new_tree)
-    re_ = elfcmp.compare(pe, elfcmp.Elf(os.path.join(R, 'u-boot'), R))
+    re_ = elfcmp.compare(pe, elfcmp.Elf(os.path.join(R, 'u-boot'), R), ('ctnand', 'ctnand-rr'))
     hw = [r for r in re_ if r.src.startswith(expected.HW_PREFIXES) and r.status not in OK_CODE]
     rr_ok = {
         ('board_quiesce_devices', 'arch/arm/lib/bootm.c', 'ONLY-A'):
@@ -930,7 +930,7 @@ def check_sensitivity(rep, nelf, mut_tree):
     if not mut_tree or not os.path.exists(os.path.join(mut_tree, 'spl/u-boot-spl')):
         it.status, it.summary = SKIP, 'no mutant build'
         return it
-    res = elfcmp.compare(nelf, elfcmp.Elf(os.path.join(mut_tree, 'spl/u-boot-spl'), mut_tree))
+    res = elfcmp.compare(nelf, elfcmp.Elf(os.path.join(mut_tree, 'spl/u-boot-spl'), mut_tree), ('ctnand', 'mutant'))
     flagged = sorted('%s %s' % (r.name, r.status) for r in res if r.status not in OK_CODE)
     want = ['dram_para CODE', 'sunxi_board_init CODE']
     for r in res:
