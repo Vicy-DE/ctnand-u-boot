@@ -9,12 +9,21 @@ functions with several paths, which is the safe direction. Calls (bl/blx)
 and tail branches to other functions are edges. Indirect calls cannot be
 resolved statically; every function whose address is stored anywhere in the
 image is taken as a possible target, again the safe direction.
+
+sram_stack() applies this to an SPL: the stack starts below the gd and
+malloc_f reserve at CONFIG_SPL_STACK and may grow down to the end of the
+image. MIN_SRAM_MARGIN is the least margin that tests/check-static.py and
+the hwinit test (item M2) accept.
 """
 
 import re
 import struct
 
 from elfcmp import STT_FUNC, WORD_RE
+
+# bytes that must stay free between the worst-case stack and the SPL image
+MIN_SRAM_MARGIN = 512
+SRAM_ROOTS = ('board_init_f', 'board_init_f_init_reserve')
 
 REG_LIST = re.compile(r'\{([^}]*)\}')
 CALL = re.compile(r'^(bl|blx)\s+<([^>+]+)>')
@@ -179,3 +188,22 @@ def worst_depth(elf, roots):
         if d > best:
             best, path = d, p
     return best, path, notes
+
+
+def sram_stack(elf, spl_stack):
+    """The SRAM stack of an SPL ELF (spl_stack: CONFIG_SPL_STACK).
+
+    Returns a dict: reserve (gd + malloc_f, from board_init_f_alloc_reserve),
+    sp0 (initial stack pointer), end (__image_copy_end), room (sp0 - end),
+    depth (static worst case of board_init_f), margin (room - depth), path
+    and notes as worst_depth() gives them.
+    """
+    res = next(s for s in elf.symbols if s.name == 'board_init_f_alloc_reserve')
+    reserve = sum(int(m) for _a, _n, t in elf.insns(res)
+                  for m in re.findall(r'^sub(?:s|\.w)?\s+r0,\s*(?:r0,\s*)?#(\d+)',
+                                      t.split('\t@')[0].replace('\t', ' ')))
+    sp0 = (spl_stack - reserve) & ~15
+    end = next(a for a, names in elf.labels.items() if '__image_copy_end' in names)
+    depth, path, notes = worst_depth(elf, list(SRAM_ROOTS))
+    return {'top': spl_stack, 'reserve': reserve, 'sp0': sp0, 'end': end, 'room': sp0 - end,
+            'depth': depth, 'margin': sp0 - end - depth, 'path': path, 'notes': notes}

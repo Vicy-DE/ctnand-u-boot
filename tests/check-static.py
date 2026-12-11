@@ -12,6 +12,9 @@
             step, no command that writes to the flash
   dtb       NAND node of U-Boot's own DTB
   images    image headers, CRCs and size limits
+  stack     SPL: static worst case of the SRAM stack (board_init_f: clocks,
+            PMIC, DRAM) against the end of the image; at least 512 B must
+            stay free (equivalence/hwinit/stackdepth.py)
   patches   every patch in exactly one series, authorship, no AI
             attribution, no nand_block_checkbad() change, SPDX tag in every
             file a patch adds, MANIFEST hashes match the patch files
@@ -30,6 +33,11 @@ import sys
 import zlib
 
 from inputs import LAYOUT_JSON as LAYOUT, OUT, UB, require
+
+sys.path.insert(1, os.path.join(UB, "tests", "equivalence", "hwinit"))
+import elfcmp      # noqa: E402
+import stackdepth  # noqa: E402
+
 BLOCK = 0x200000
 CHIP = 4096 * BLOCK
 PRODUCTION = ("ctnand", "ctnand-rr", "ctnand-bc")
@@ -321,6 +329,27 @@ def check_images(v, d, cfg):
           "%s: u-boot-sunxi-with-spl.bin = SPL, 0xff to 0x%x, u-boot.img" % (v, pad))
 
 
+# ---- SPL stack --------------------------------------------------------------
+def check_stack(v, d, cfg):
+    """Until board_init_f returns, the SPL's stack is in the SRAM, right
+    above its own image: a larger SPL leaves less of it."""
+    elf = os.path.join(d, "u-boot-spl.elf")
+    need = stackdepth.MIN_SRAM_MARGIN
+    if not os.path.exists(elf):
+        check(False, "%s: u-boot-spl.elf in out/ (build.sh)" % v)
+        return
+    try:
+        r = stackdepth.sram_stack(elfcmp.Elf(elf, d), int(cfg["CONFIG_SPL_STACK"], 16))
+    except (OSError, subprocess.CalledProcessError, StopIteration) as e:
+        check(False, "%s: SPL stack analysis runs (needs %snm and objdump)" % (v, elfcmp.tool("")), repr(e))
+        return
+    unresolved = sorted(r["notes"]["dynamic"] | r["notes"]["indirect"] | r["notes"]["unknown"])
+    check(not unresolved, "%s: SPL stack bound is complete (no dynamic frame, no unresolved call)" % v, unresolved)
+    check(r["margin"] >= need,
+          "%s: SPL SRAM stack margin %d B >= %d B (sp 0x%x, image end 0x%x, worst-case board_init_f %d B)"
+          % (v, r["margin"], need, r["sp0"], r["end"], r["depth"]))
+
+
 # ---- patches ----------------------------------------------------------------
 # written with character classes so that this file does not trip the
 # repository's own commit hook, which rejects the plain words
@@ -368,7 +397,9 @@ def check_license():
         rel = os.path.relpath(root, UB)
         if rel == ".":
             dirs[:] = [d for d in dirs if d not in (".git", "dl", "build", "out")]
-        dirs[:] = sorted(d for d in dirs if d != "__pycache__" and os.path.join(rel, d) != "tests/work")
+        # work/: generated test files (tests/work, and the directory that
+        # an older tests/equivalence/format left in place)
+        dirs[:] = sorted(d for d in dirs if d not in ("__pycache__", "work"))
         scripts += [os.path.normpath(os.path.join(rel, n)) for n in sorted(names)
                     if n.endswith((".sh", ".py")) or n in ("Makefile", "init")]
     for f in scripts:
@@ -393,6 +424,7 @@ def main():
             check_env(v, env, dup, cfg)
             check_dtb(v, d)
             check_images(v, d, cfg)
+            check_stack(v, d, cfg)
     check_sandbox_parity()
     check_patches()
     check_license()

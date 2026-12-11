@@ -311,6 +311,9 @@ collect_arm() { # src out binman
 	cp "$src/spl/sunxi-spl.bin" "$src/spl/sunxi-spl-with-ecc.bin" "$src/spl/u-boot-spl.bin" \
 	   "$src/u-boot.img" "$src/u-boot-dtb.bin" "$src/u-boot-initial-env" "$out/"
 	cp "$src/dts/dt.dtb" "$out/u-boot.dtb"
+	# the SPL ELF without debug information: tests/check-static.py computes
+	# the worst-case SRAM stack from it
+	"${CROSS_COMPILE}objcopy" --strip-debug "$src/spl/u-boot-spl" "$out/u-boot-spl.elf"
 
 	# u-boot-sunxi-with-spl.bin = sunxi-spl.bin, 0xff up to SPL_PAD_TO,
 	# u-boot.img (the binman node in arch/arm/dts/sunxi-u-boot.dtsi, ARM32)

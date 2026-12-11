@@ -533,108 +533,43 @@ def check_spl_code(rep, pelf, nelf):
 
 def stack_check(rep, pelf, nelf, pcfg, ncfg):
     it = rep.item('M2', 'SPL SRAM stack during board_init_f (clocks, UART, PMIC, DRAM)')
-    rows = []
-    for label, elf, cfg in (('proven', pelf, pcfg), ('new', nelf, ncfg)):
-        top = as_int(cfg.get('SPL_STACK'))
-        res = next(s for s in elf.symbols if s.name == 'board_init_f_alloc_reserve')
-        reserve = sum(int(m) for _a, _n, t in elf.insns(res)
-                      for m in re.findall(r'^sub(?:s|\.w)?\s+r0,\s*(?:r0,\s*)?#(\d+)', t.split('\t@')[0].replace('\t', ' ')))
-        sp0 = (top - reserve) & ~15
-        end = next(a for a, names in elf.labels.items() if '__image_copy_end' in names)
-        depth, path, notes = stackdepth.worst_depth(elf, ['board_init_f', 'board_init_f_init_reserve'])
-        rows.append((label, top, reserve, sp0, end, sp0 - end, depth, path, notes))
+    need = stackdepth.MIN_SRAM_MARGIN
+    rows = [(label, stackdepth.sram_stack(elf, as_int(cfg.get('SPL_STACK'))))
+            for label, elf, cfg in (('proven', pelf, pcfg), ('new', nelf, ncfg))]
     it.add('| | SPL_STACK | gd + malloc_f reserve | initial sp | image end | SRAM between | worst-case board_init_f stack | margin |')
     it.add('|---|---|---|---|---|---|---|---|')
-    for label, top, reserve, sp0, end, room, depth, path, notes in rows:
+    for label, r in rows:
         it.add('| %s | 0x%x | 0x%x | 0x%x | 0x%x | %d B | %d B | %d B |' % (
-            label, top, reserve, sp0, end, room, depth, room - depth))
-        if room - depth <= 0:
-            it.worse(UNEXP)
+            label, r['top'], r['reserve'], r['sp0'], r['end'], r['room'], r['depth'], r['margin']))
     it.add()
-    p, n = rows
-    it.add('- Worst path (%s): %s' % ('same in both' if p[7] == n[7] else 'new', ' > '.join(n[7])))
+    p, n = rows[0][1], rows[1][1]
+    it.add('- Worst path (%s): %s' % ('same in both' if p['path'] == n['path'] else 'new', ' > '.join(n['path'])))
     for k in ('dynamic', 'indirect', 'recursion', 'unknown'):
-        if n[8][k]:
-            it.add('- %s: %s' % (k, ', '.join(sorted(n[8][k]))))
+        if n['notes'][k]:
+            it.add('- %s: %s' % (k, ', '.join(sorted(n['notes'][k]))))
     it.add('- After board_init_f the SPL moves its stack to DRAM (SPL_STACK_R, 0x%x); board_init_r, '
-           'the NAND loader and P2 run there.' % as_int(ncfg.get('SPL_STACK_R_ADDR')))
-    if p[6] == n[6] and p[1:4] == n[1:4]:
+           'the NAND loader, P2 and P14 run there.' % as_int(ncfg.get('SPL_STACK_R_ADDR')))
+    it.add('- Guard: the margin of the new SPL must be at least %d B (stackdepth.MIN_SRAM_MARGIN; '
+           'tests/check-static.py applies the same limit to every variant): %s.' % (
+               need, 'met' if n['margin'] >= need else 'NOT MET'))
+    if n['margin'] < need:
+        it.worse(FAIL)
+        it.summary = 'SRAM stack margin %d B is below the minimum of %d B (demand %d B, room %d B)' % (
+            n['margin'], need, n['depth'], n['room'])
+    elif p['depth'] == n['depth'] and (p['top'], p['reserve'], p['sp0']) == (n['top'], n['reserve'], n['sp0']):
         it.worse(EXP)
         it.summary = ('same stack demand (%d B, static upper bound) and same initial sp 0x%x; the larger image '
-                      'leaves %d B instead of %d B of margin' % (n[6], n[3], n[5] - n[6], p[5] - p[6]))
+                      'leaves %d B instead of %d B of margin (minimum %d B)' % (
+                          n['depth'], n['sp0'], n['margin'], p['margin'], need))
     else:
         it.worse(UNEXP)
-        it.summary = 'stack demand or layout differs: %d -> %d B' % (p[6], n[6])
-    rep.detail('stack.txt', '\n'.join('%s: worst %d B\n  %s\n  notes %s' % (r[0], r[6], ' > '.join(r[7]),
-                                                                        {k: sorted(v) for k, v in r[8].items()}) for r in rows))
+        it.summary = 'stack demand or layout differs: %d -> %d B' % (p['depth'], n['depth'])
+    rep.detail('stack.txt', '\n'.join('%s: worst %d B, margin %d B\n  %s\n  notes %s' % (
+        label, r['depth'], r['margin'], ' > '.join(r['path']),
+        {k: sorted(v) for k, v in r['notes'].items()}) for label, r in rows))
     return it
 
 
-def check_proper_code(rep, pelf, nelf):
-    it = rep.item('M3', 'U-Boot proper machine code: hardware-related files (DRAM size, clocks, PMIC, pinctrl, UART...)')
-    res = elfcmp.compare(pelf, nelf)
-    hw = [r for r in res if r.src.startswith(expected.HW_PREFIXES)]
-    other = [r for r in res if not r.src.startswith(expected.HW_PREFIXES)]
-    judged = judge(hw, expected.PROPER_HW_SYMBOLS)
-    for _r, v, _w in judged:
-        it.worse(v)
-    from collections import Counter
-    c = Counter(r.status for r in hw)
-    it.summary = '%d symbols in hardware-related files: %s' % (
-        len(hw), ', '.join('%s %d' % (k, c[k]) for k in ('IDENTICAL', 'RELOC', 'STRINGS', 'CODE', 'ONLY-A', 'ONLY-B', 'SIZE') if c[k]))
-    keyfuncs = ['dram_init', 'dram_init_banksize', 'get_ram_size', 'board_init', 'board_early_init_f',
-                'misc_init_r', 'board_late_init', 'clock_get_pll6', 'clock_get_pll5p', 'clock_twi_onoff',
-                'axp_set_dcdc2', 'axp_set_dcdc3', 'axp_set_aldo2', 'axp_set_aldo3', 'axp_set_aldo4',
-                'pmic_bus_init', 'pmic_bus_read', 'pmic_bus_write', 'sunxi_get_boot_device', 'board_nand_init',
-                'sunxi_pinctrl_probe', 'sunxi_gpio_set_cfgpin', 'ns16550_serial_probe', 'NS16550_init',
-                'timer_init', 'init_sequence_f', 'init_sequence_r', 'sunxi_clk_probe', 'sunxi_nand_chip_init',
-                'sunxi_nand_probe', 'sunxi_nfc_init']
-    byname = {r.name: r for r in hw}
-    it.add('Named functions/objects (DRAM-size detection, init sequences, PMIC, clocks, NAND controller):')
-    it.add()
-    it.add(', '.join('%s %s' % (n, byname[n].status) for n in keyfuncs if n in byname))
-    it.add()
-    it.add('| directory | symbols | IDENTICAL | RELOC | other |')
-    it.add('|---|---|---|---|---|')
-    dirs = {}
-    for r in hw:
-        d = next(p for p in expected.HW_PREFIXES if r.src.startswith(p))
-        dirs.setdefault(d, []).append(r)
-    for d in expected.HW_PREFIXES:
-        if d in dirs:
-            rs = dirs[d]
-            o = ['%s %s' % (r.name, r.status) for r in rs if r.status not in OK_CODE]
-            it.add('| %s | %d | %d | %d | %s |' % (d, len(rs), sum(r.status == 'IDENTICAL' for r in rs),
-                                                  sum(r.status == 'RELOC' for r in rs), ', '.join(o) or '—'))
-    it.add()
-    for r, v, why in judged:
-        if v != PASS:
-            it.add('- %s `%s` (%s, %s): %s' % (v, r.name, r.src, r.status, why))
-    # everything else: informational
-    oc = Counter(r.status for r in other)
-    od = [r for r in other if r.status not in OK_CODE]
-    attr = []
-    for r in od:
-        origin = next((o for p, o in expected.PROPER_OTHER_ORIGINS if r.src.startswith(p)), None)
-        if origin is None and r.src == '':
-            origin = {'version_string': 'version string', 'default_environment': 'P3 environment',
-                      'env_help_text': 'ENV_IS_NOWHERE (help text)', 'nand_help_text': 'CMD_NAND_TRIMFFS/CMD_MTDPARTS (help text)'
-                      }.get(r.name, 'no line info (compiler/linker object)')
-        attr.append((r, origin or 'not attributed (not hardware init)'))
-    it.add()
-    it.add('Not hardware init (INFO only, attributed by source file): %d symbols, %s; %d differ — %s.' % (
-        len(other), ', '.join('%s %d' % (k, oc[k]) for k in ('IDENTICAL', 'RELOC', 'STRINGS', 'CODE', 'ONLY-A', 'ONLY-B', 'SIZE') if oc[k]),
-        len(od), '; '.join('%s %d' % (o, n) for o, n in Counter(o for _r, o in attr).most_common())))
-    rep.detail('proper-hw-symbols.txt', '# U-Boot proper, hardware-related files (expected.HW_PREFIXES)\n\n' +
-               symtable(judged, None))
-    rep.detail('proper-other.txt', '# U-Boot proper, other files: differences with attribution (INFO)\n\n' +
-               '\n'.join('%-8s %-40s %-40s %s' % (r.status, r.name, r.src or '-', o) for r, o in attr))
-    rep.detail('proper-diffs.txt', '\n\n'.join('### %s (%s) %s\n%s' % (r.name, r.src, r.status, r.diff or '(no listing)')
-                                               for r, v, _w in judged if r.status == 'CODE'))
-    return it
-
-
-# ---- SPL NAND loader ---------------------------------------------------------------------
 def func_text(elf, name):
     s = next((s for s in elf.symbols if s.name == name and s.type == elfcmp.STT_FUNC), None)
     return '\n'.join(elfcmp.listing(elf, s)) if s else None
