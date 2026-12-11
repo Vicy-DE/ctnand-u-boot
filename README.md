@@ -346,8 +346,9 @@ and that they are intact and belong together.
 `initrd.img` with Debian's kernel modules plus `simmlc.ko` and `mlcguard.ko`.
 `make rig` builds it from the public
 [ctnand-qemu-rig](https://github.com/Vicy-DE/ctnand-qemu-rig) at a pinned
-commit into `dl/ctnand-qemu-rig` (about 20 MB of further downloads, 1 to 2
-minutes); the modules are only ever loaded inside QEMU. Without a rig (or
+commit into `dl/ctnand-qemu-rig` (about 20 MB of further downloads; the
+build itself takes under a minute); the modules are only ever loaded inside
+QEMU. Without a rig (or
 `QEMU_RIG` pointing to one) this one test is **skipped** and reported as
 skipped; everything else runs from a fresh clone.
 
