@@ -13,7 +13,8 @@ usage: tests/equivalence/hwinit/run.sh [--no-build] [--rebuild]
   1. extracts the proven deb, checks which proven files ran on the boards
   2. rebuilds the proven tree's sources + .config from the pristine
      tarball (proves the .config describes the proven SPL)
-  3. builds ctnand and ctnand-rr with build.sh, KEEP_BUILD=1 (ELFs)
+  3. builds ctnand and ctnand-rr with build.sh, KEEP_BUILD=1 (ELFs), and a
+     ctnand SPL with DRAM_CLK and AXP_DCDC2_VOLT changed (sensitivity check)
   4. runs hwinit.py: report/REPORT.md, report/summary.txt, report/*.txt
 
   --no-build   reuse the builds in $HWINIT_WORK if they exist
@@ -113,6 +114,20 @@ if [ ${#need[@]} -gt 0 ]; then
 		|| { tail -n 30 "$WORK/build.log"; die "build.sh failed"; }
 fi
 
+# 3b. sensitivity: the same SPL with DRAM_CLK 432->480 and AXP_DCDC2_VOLT 1400->1425
+MUT=$WORK/mutant
+if [ "$BUILD" = all ] || { [ "$BUILD" = missing ] && [ ! -f "$MUT/spl/u-boot-spl" ]; }; then
+	log "building the sensitivity mutant in $MUT"
+	rm -rf "$MUT"
+	cp -a "$NB/build/$VARIANT" "$MUT"
+	sed -i 's/^CONFIG_DRAM_CLK=432$/CONFIG_DRAM_CLK=480/; s/^CONFIG_AXP_DCDC2_VOLT=1400$/CONFIG_AXP_DCDC2_VOLT=1425/' "$MUT/.config"
+	grep -qx 'CONFIG_DRAM_CLK=480' "$MUT/.config" && grep -qx 'CONFIG_AXP_DCDC2_VOLT=1425' "$MUT/.config" \
+		|| die "mutant: DRAM_CLK/AXP_DCDC2_VOLT not found in .config"
+	make -C "$MUT" -s CROSS_COMPILE="$CROSS_COMPILE" olddefconfig >/dev/null
+	make -C "$MUT" CROSS_COMPILE="$CROSS_COMPILE" CONFIG_PYLIBFDT= -j"$(nproc)" spl/u-boot-spl \
+		> "$WORK/mutant.log" 2>&1 || { tail -n 30 "$WORK/mutant.log"; die "mutant build failed"; }
+fi
+
 # 4. compare
 rel() { realpath --relative-to="$UB" "$1"; }
 inputs=$(cat <<EOT
@@ -133,7 +148,7 @@ python3 -I "$HERE/hwinit.py" \
 	--proven-tree "$PROVEN_TREE" --proven-deb-dir "$WORK/deb" \
 	--proven-ct4-img "$PROVEN_CT4_IMG" --proven-split-spl "$PROVEN_SPLIT_SPL" \
 	--proven-rebuild "$RB" --proven-modified "$WORK/proven-modified-sources.txt" --new-tree "$NB/build/$VARIANT" --new-out "$NB/out/$VARIANT" \
-	--repo-out "$UB/out/$VARIANT" ${RR:+--rr-tree "$NB/build/$RR"} --variant "$VARIANT" \
+	--repo-out "$UB/out/$VARIANT" ${RR:+--rr-tree "$NB/build/$RR"} --mutant-tree "$MUT" --variant "$VARIANT" \
 	--work "$WORK/tmp" --report "$HERE/report" --inputs "$inputs" || rc=$?
 [ -s "$HERE/report/runs.log" ] || printf '# SPDX-License-Identifier: GPL-2.0-or-later\n# every run of run.sh: time (UTC), repository HEAD, overall result\n' > "$HERE/report/runs.log"
 printf '%s  %s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(git -C "$UB" rev-parse --short HEAD 2>/dev/null || echo '?')" \

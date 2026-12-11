@@ -2,6 +2,7 @@
 P1   PASS             Which files are the proven ones (binaries that ran on the boards)
 P2   PASS             Proven tree's .config reproduces the proven ELFs (the SPL is older than the .config)
 P3   PASS             The analysed ctnand ELFs are those of the shipped out/ctnand binaries
+T1   PASS             Sensitivity: the comparison flags a changed DRAM clock and DCDC2 voltage
 C1   EXPECTED-DIFF    .config: every option, proven vs new
 C2   PASS             u-boot.cfg: #defines that are not Kconfig options (board headers)
 D1   EXPECTED-DIFF    U-Boot control device tree (appended to u-boot-dtb.bin)
