@@ -7,9 +7,10 @@ With CONFIG_BOOTCOUNT_LIMIT, altbootcmd runs instead of bootcmd after
 more than CONFIG_BOOTCOUNT_BOOTLIMIT starts without a completed boot.
 It tries, in this order:
 
- 1. the FIT slots, which hold the last kernels that completed a boot
-    and do not depend on UBI or UBIFS; this also covers a U-Boot that
-    crashes or hangs while reading a damaged filesystem;
+ 1. the FIT slots, the one with the higher generation first, which
+    hold the last kernels that completed a boot and do not depend on
+    UBI or UBIFS; this also covers a U-Boot that crashes or hangs
+    while reading a damaged filesystem;
  2. the previous kernel from /boot/extlinux/extlinux-prev.conf;
  3. the normal /boot/extlinux/extlinux.conf;
  4. removable media and network.
@@ -23,10 +24,10 @@ would scan all 3904 blocks a second time with the same result.
  1 file changed, 36 insertions(+)
 
 diff --git a/board/sunxi/ctnand.env b/board/sunxi/ctnand.env
-index 5a0ad9cc59348fbfda763a71d30b971c2353a035..35eef3588cad0df9f9163d8df2cede04b658248c 100644
+index 3d5237b3f481bfd672d3208b838ebc5cd3fe0df2..ab4aef8f5ff455da9cbb5d77d38fe6b69427537a 100644
 --- a/board/sunxi/ctnand.env
 +++ b/board/sunxi/ctnand.env
-@@ -71,3 +71,39 @@ ctnand_rescue=
+@@ -153,3 +153,39 @@ ctnand_rescue=
  	echo ctnand: trying removable media and network;
  	setenv boot_targets mmc0 scsi0 usb0 pxe dhcp;
  	run distro_bootcmd
@@ -36,10 +37,10 @@ index 5a0ad9cc59348fbfda763a71d30b971c2353a035..35eef3588cad0df9f9163d8df2cede04
 + * Run instead of bootcmd after more than CONFIG_BOOTCOUNT_BOOTLIMIT starts
 + * without a completed boot (the booted system resets the counter). The
 + * FIT slots hold the last kernels that completed a boot and do not depend
-+ * on UBI or UBIFS, so they come first: this also covers a U-Boot that
-+ * crashes or hangs while reading a damaged UBIFS. Then the previous
-+ * kernel from extlinux-prev.conf, then the normal extlinux.conf, then
-+ * the rescue media.
++ * on UBI or UBIFS, so they come first, the newest one first (ctnand_slots):
++ * this also covers a U-Boot that crashes or hangs while reading a damaged
++ * UBIFS. Then the previous kernel from extlinux-prev.conf, then the normal
++ * extlinux.conf, then the rescue media.
 + */
 +altbootcmd=
 +	echo ctnand: boot limit reached, trying the FIT slots first;

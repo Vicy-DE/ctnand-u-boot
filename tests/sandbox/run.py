@@ -8,7 +8,9 @@ list, imports the default environment of the ARM build unchanged
 (out/ctnand/u-boot-initial-env, or out/ctnand-bc/ for altbootcmd), and runs
 ctnand_bootcmd. The sandbox bootm prints "ctsim-boot: kernel crc32=..."
 for the kernel a board would start, then exits; the CRCs name the boot
-path (l0, l1 = extlinux labels; slot-a, slot-b = FIT slots).
+path (l0, l1 = extlinux labels; slot-a, slot-b = FIT slots), and
+ctnand.src= in the bootargs tells the slots apart where both hold the same
+kernel (tool-*: the FITs of ctnand-bootchain's QEMU test).
 
 Checked for every scenario, besides its expected boot path:
   - no program, erase or mark-bad reached the NAND ("ctsim: REFUSED",
@@ -18,7 +20,10 @@ Checked for every scenario, besides its expected boot path:
     or mixed is started), and the DTB has the NAND controller enabled.
 
 The summary shows the NAND page reads and the UBI attaches of each path
-(the emulator's counters); sandbox-results.json keeps them.
+(the emulator's counters); sandbox-results.json keeps them. A scenario in
+READ_BUDGET must read at most that many pages between its first and its
+last "ctsim" command. A scenario whose image mkimages.py did not build
+(tool-* without the FITs of ctnand-bootchain) is skipped.
 
 Usage: run.py [-j N] [--env-out DIR] [scenario...]
   --env-out DIR   take <variant>/u-boot-initial-env from DIR instead of out/
@@ -101,8 +106,10 @@ SCENARIOS = {
                              ["ctnand: FIT slot boot-a failed"], []),
     "slot-a-unreadable": ("nofs", {"ecc": [F("page_slot_a_mid")]}, "ctnand", BOOT, "slot-b",
                           ["ctnand: FIT slot boot-a failed"], []),
+    # an erased slot has no generation: the other slot first
     "slot-a-erased": ("nofs-slota-erased", {}, "ctnand", BOOT, "slot-b",
-                      ["ctnand: FIT slot boot-a failed"], []),
+                      ["ctnand: FIT slot boot-a has no valid generation", "ctnand: FIT slot order boot-b boot-a"],
+                      ["ctnand: trying FIT slot boot-a"]),
     "nothing-bootable": ("nofs-noslots", {}, "ctnand", NO_NET_WAIT + BOOT + "; ctsim", None,
                          ["ctnand: no bootable FIT slot", "ctnand: trying removable media and network",
                           "BOOTP broadcast", (ATTACH, 1)], []),
@@ -121,9 +128,75 @@ SCENARIOS = {
     "bbt-main-unreadable": ("good", {"ecc": [4095 * N.PPB]}, "ctnand",
                             "nand bad; ubi part rootfs; ubifsmount ubi0:rootfs; ubifsumount; " + BOOT,
                             "l0", ["  01a00000", "  05000000", "  19000000"], []),
+    # --- slot order: the higher /ctnand,generation first ---------------------------------
+    # nofs: slot A generation 2, slot B generation 1; bad blocks 13 (boot-a) and 40
+    # (boot-b) lie before the strings block of each FIT, so the probe needs two tries
+    "slots-a-newer": ("nofs", {}, "ctnand", BOOT, "slot-a",
+                      ["ctnand: FIT slot boot-a generation 0x00000002",
+                       "ctnand: FIT slot boot-b generation 0x00000001", "ctnand: FIT slot order boot-a boot-b"],
+                      ["ctnand: trying FIT slot boot-b"]),
+    "slots-b-newer": ("nofs-b-newer", {}, "ctnand", BOOT, "slot-b",
+                      ["ctnand: FIT slot boot-a generation 0x00000001",
+                       "ctnand: FIT slot boot-b generation 0x00000002", "ctnand: FIT slot order boot-b boot-a"],
+                      ["ctnand: trying FIT slot boot-a"]),
+    "slots-gen-equal": ("nofs-gen-equal", {}, "ctnand", BOOT, "slot-a",
+                        ["ctnand: FIT slot boot-a generation 0x00000002",
+                         "ctnand: FIT slot boot-b generation 0x00000002", "ctnand: FIT slot order boot-a boot-b"],
+                        ["ctnand: trying FIT slot boot-b"]),
+    # the newest slot first, its hash check fails, the other one boots
+    "slots-newest-hash-mismatch": ("nofs-b-newer-b-bad", {}, "ctnand", BOOT, "slot-a",
+                                   ["ctnand: FIT slot order boot-b boot-a", "ctnand: FIT slot boot-b failed",
+                                    "ctnand: trying FIT slot boot-a"], []),
+    "slots-newest-header-unreadable": ("nofs-b-newer", {"ecc": [F("page_slot_b_head")]}, "ctnand", BOOT,
+                                       "slot-a", ["ctnand: FIT slot boot-b has no valid generation",
+                                                  "ctnand: FIT slot order boot-a boot-b"],
+                                       ["ctnand: trying FIT slot boot-b"]),
+    "slots-newest-strings-unreadable": ("nofs-b-newer", {"ecc": [F("page_slot_b_strings")]}, "ctnand", BOOT,
+                                        "slot-a", ["ctnand: FIT slot boot-b has no valid generation",
+                                                   "ctnand: FIT slot order boot-a boot-b"],
+                                        ["ctnand: trying FIT slot boot-b"]),
+    # slot A in the format before ctnand-bootchain (no generation): tried last
+    "slots-no-generation-last": ("nofs-a-legacy", {}, "ctnand", BOOT, "slot-b",
+                                 ["ctnand: FIT slot boot-a has no valid generation",
+                                  "ctnand: FIT slot order boot-b boot-a"],
+                                 ["ctnand: trying FIT slot boot-a"]),
+    "slots-both-hash-mismatch": ("nofs-both-bad", {}, "ctnand", NO_NET_WAIT + BOOT + "; ctsim", None,
+                                 ["ctnand: FIT slot order boot-a boot-b", "ctnand: FIT slot boot-a failed",
+                                  "ctnand: FIT slot boot-b failed", "ctnand: no bootable FIT slot",
+                                  "ctnand: trying removable media and network", "BOOTP broadcast"], []),
+    "slots-both-headers-unreadable": ("nofs", {"ecc": [F("page_slot_a_head"), F("page_slot_b_head")]},
+                                      "ctnand", NO_NET_WAIT + BOOT + "; ctsim", None,
+                                      ["ctnand: FIT slot boot-a has no valid generation",
+                                       "ctnand: FIT slot boot-b has no valid generation",
+                                       "ctnand: no bootable FIT slot", "ctnand: trying removable media and network",
+                                       "BOOTP broadcast"], []),
+    # the strings block of slot B runs from block 39 into block 41 (40 is bad)
+    "slots-strings-across-bad-block": ("nofs-b-edge", {}, "ctnand", BOOT, "slot-b-edge",
+                                       ["ctnand: FIT slot boot-b generation 0x00000002",
+                                        "ctnand: FIT slot order boot-b boot-a", "Skipping bad block 0x05000000"],
+                                       ["ctnand: trying FIT slot boot-a"]),
+    # what the order costs: header page and strings block of each slot ("nand bad"
+    # first: the bad-block table is read at the first bad-block check)
+    "slot-order-reads": ("nofs-nobad-b-newer", {}, "ctnand", "nand bad; ctsim; run ctnand_slot_order; ctsim",
+                         None, ["ctnand: FIT slot order boot-b boot-a"], ["Skipping bad block"]),
+    "slot-order-reads-bad-blocks": ("nofs-b-newer", {}, "ctnand", "nand bad; ctsim; run ctnand_slot_order; ctsim",
+                                    None, ["ctnand: FIT slot order boot-b boot-a"], []),
+    # the FITs that ctnand-bootchain slot-sync wrote (A generation 1, B generation 2),
+    # and the same with generation 3 written into slot A
+    "tool-fits-b-newer": ("tool", {}, "ctnand", BOOT, "tool-slot-b",
+                          ["ctnand: FIT slot boot-a generation 0x00000001",
+                           "ctnand: FIT slot boot-b generation 0x00000002", "ctnand: FIT slot order boot-b boot-a"],
+                          ["ctnand: trying FIT slot boot-a"]),
+    "tool-fits-a-newer": ("tool-a-newer", {}, "ctnand", BOOT, "tool-slot-a",
+                          ["ctnand: FIT slot boot-a generation 0x00000003",
+                           "ctnand: FIT slot order boot-a boot-b"], ["ctnand: trying FIT slot boot-b"]),
     # --- optional boot counter: altbootcmd tries the slots first (P9) ------------------
     "altbootcmd-slots-first": ("good", {}, "ctnand-bc", "run altbootcmd", "slot-a",
-                               ["ctnand: boot limit reached"], ["Retrieving file", ATTACH]),
+                               ["ctnand: boot limit reached", "ctnand: FIT slot order boot-a boot-b"],
+                               ["Retrieving file", ATTACH]),
+    "altbootcmd-newest-slot": ("good-b-newer", {}, "ctnand-bc", "run altbootcmd", "slot-b",
+                               ["ctnand: boot limit reached", "ctnand: FIT slot order boot-b boot-a"],
+                               ["Retrieving file", ATTACH, "ctnand: trying FIT slot boot-a"]),
     # no slot: previous kernel from extlinux-prev.conf, then extlinux.conf, on one
     # attach and one mount (no unmount before the kernel starts)
     "altbootcmd-prev-conf": ("prevconf-noslots", {}, "ctnand-bc", "run altbootcmd", "l1",
@@ -151,6 +224,13 @@ SCENARIOS = {
                        " ${filesize}; ubifsumount; ctsim", None,
                        ["attach in read-only mode", "==> %(zstd_crc)s", "refused_writes=0"], []),
 }
+
+
+# page reads allowed between the first and the last "ctsim" of a scenario:
+# 2 slots x (header page + strings block, at most 2 pages) without bad
+# blocks; one more try of 1 or 2 pages per slot with one bad block before
+# the strings block. Reading the FITs instead would cost 1770 pages each.
+READ_BUDGET = {"slot-order-reads": 6, "slot-order-reads-bad-blocks": 10}
 
 
 def resolve(facts, image, spec):
@@ -192,6 +272,8 @@ def run_sandbox(d, image, faults, env, cmds, timeout, console_in=None):
 
 def run_one(name, facts, timeout):
     image, faults, env, cmds, expect, must, mustnot = SCENARIOS[name]
+    if image not in facts["images"]:
+        return name, None, None, None, 0
     resolved = {"ecc": [resolve(facts, image, p) for p in faults.get("ecc", [])],
                 "flips": [(resolve(facts, image, p), n) for p, n in faults.get("flips", [])],
                 "bad": faults.get("bad", [])}
@@ -200,7 +282,14 @@ def run_one(name, facts, timeout):
                       resolved, env, cmds % subst, timeout,
                       NOISE if name == "serial-noise" else None)
     must = [m if isinstance(m, tuple) else m % subst for m in must]
-    return check(name, log, facts, expect, must, mustnot) + counters(log)[:2]
+    name, booted, errs = check(name, log, facts, expect, must, mustnot)
+    if name in READ_BUDGET:
+        reads = [int(n) for n in re.findall(r"ctsim: page_reads=(\d+)", log)]
+        used = reads[-1] - reads[0] if len(reads) >= 2 else None
+        if used is None or used > READ_BUDGET[name]:
+            errs.append("page reads: %s, at most %d allowed" % (used, READ_BUDGET[name]))
+        return name, booted, errs, used, counters(log)[1]
+    return (name, booted, errs) + counters(log)[:2]
 
 
 def counters(log):
@@ -227,16 +316,19 @@ def check(name, log, facts, expect, must, mustnot):
     booted = None
     if boots:
         kcrc, icrc, nfc, bootargs = boots[0]
-        kpath = [k for k, v in facts["kernels"].items() if v == kcrc]
-        ipath = [k for k, v in facts["initrds"].items() if v == icrc]
-        if not kpath or not ipath or kpath != ipath:
+        # ctnand.src= of each FIT boot path (default: its name, for slot-*)
+        src = dict({k: k for k in facts["kernels"] if k.startswith("slot")}, **facts.get("src", {}))
+        paths = [k for k, v in facts["kernels"].items() if v == kcrc and facts["initrds"].get(k) == icrc]
+        if len(paths) > 1:      # the same images in both slots: the bootargs tell them apart
+            paths = [k for k in paths if k in src and "ctnand.src=%s " % src[k] in bootargs + " "]
+        if len(paths) != 1:
             errs.append("started unknown or mixed images: kernel %s initrd %s" % (kcrc, icrc))
         else:
-            booted = kpath[0]
+            booted = paths[0]
         if nfc != "okay":
             errs.append("NAND controller in the kernel's DTB: %s" % nfc)
-        if booted and booted.startswith("slot"):
-            if "ctnand.src=" + booted not in bootargs:
+        if booted in src:
+            if "ctnand.src=%s " % src[booted] not in bootargs + " ":
                 errs.append("bootargs not from the FIT's DTB: %r" % bootargs)
         elif "root=ubi0:rootfs" not in bootargs or "ctnand.src" in bootargs:
             errs.append("bootargs not from extlinux.conf: %r" % bootargs)
@@ -271,10 +363,16 @@ def main():
     unknown = [n for n in names if n not in SCENARIOS]
     if unknown:
         sys.exit("run.py: unknown scenario: %s" % ", ".join(unknown))
-    fails = 0
+    fails = skips = 0
     results = {}
     with concurrent.futures.ThreadPoolExecutor(args.j) as ex:
         for name, booted, errs, reads, attaches in ex.map(lambda n: run_one(n, facts, args.timeout), names):
+            if errs is None:
+                skips += 1
+                results[name] = {"pass": None, "skipped": "image %s not built" % SCENARIOS[name][0]}
+                print("SKIP  %-34s image %s not built (FITs of ctnand-bootchain: BOOTCHAIN_FITS)"
+                      % (name, SCENARIOS[name][0]))
+                continue
             status = "PASS" if not errs else "FAIL"
             fails += bool(errs)
             results[name] = {"pass": not errs, "boot": booted, "page_reads": reads, "ubi_attaches": attaches}
@@ -284,8 +382,9 @@ def main():
                 print("        " + e)
     with open(os.path.join(WORK, "sandbox-results.json"), "w") as f:
         json.dump(results, f, indent=1, sort_keys=True)
-    print("%d/%d scenarios passed; logs in %s" % (len(names) - fails, len(names),
-                                                 os.path.join(WORK, "runs")))
+    print("%d/%d scenarios passed%s; logs in %s" % (len(names) - fails - skips, len(names) - skips,
+                                                   ", %d skipped" % skips if skips else "",
+                                                   os.path.join(WORK, "runs")))
     return 1 if fails else 0
 
 

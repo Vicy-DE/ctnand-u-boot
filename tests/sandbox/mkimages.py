@@ -13,12 +13,20 @@ with initrd and DTB, ctnand.dtbo, and an extlinux.conf as written by
 u-boot-menu (fdtdir + fdtoverlays, prompt 0). UBIFS uses zstd. The FIT
 slots hold two further kernels, so that every boot path is identified
 by the CRC of the kernel it starts.
+
+The slot FITs have the format of ctnand-bootchain, the Linux tool that
+writes them, including /ctnand,generation, which orders the slots in
+U-Boot. With the tool at hand (tests/inputs.py: BOOTCHAIN), its fit.py
+builds each of them as well and must give the same bytes, and the two
+FITs that its QEMU test wrote go into the images "tool-*".
 """
 
+import hashlib
 import json
 import os
 import random
 import shutil
+import struct
 import subprocess
 import sys
 import zlib
@@ -35,6 +43,79 @@ MKIMAGE, MKFS, UBINIZE = I.MKIMAGE, I.MKFS_UBIFS, I.UBINIZE
 LEB_SIZE = 2 * 1024 * 1024 - 2 * N.PAGE     # 2 080 768: EC + VID page
 MAX_LEB = 3820                              # 3904 PEBs - 80 bad reserve - 4
 APPEND = "root=ubi0:rootfs rootfstype=ubifs ro panic=10"
+# build.sh's SOURCE_DATE_EPOCH, as the FIT timestamp and ctnand,created
+SOURCE_DATE = 1796860800
+
+# The slot format of ctnand-bootchain: the ITS of its fit.py, verbatim. The
+# root node carries the tool's metadata; ctnand,generation is one 32-bit
+# cell, higher = written later (README.md, "FIT slot contract").
+CONTRACT_ITS = '''/dts-v1/;
+/ {
+	description = "%(description)s";
+	#address-cells = <1>;
+	ctnand,slot = "%(slot)s";
+	ctnand,kernel-release = "%(release)s";
+	ctnand,generation = <%(generation)d>;
+	ctnand,source-id = "%(source_id)s";
+	ctnand,created = <%(created)d>;
+	images {
+		kernel-1 {
+			description = "Linux %(release)s";
+			data = /incbin/("kernel");
+			type = "kernel"; arch = "arm"; os = "linux"; compression = "none";
+			load = <%(load)#x>; entry = <%(load)#x>;
+			hash-1 { algo = "sha256"; };
+		};
+		ramdisk-1 {
+			description = "initramfs %(release)s";
+			data = /incbin/("initrd");
+			type = "ramdisk"; arch = "arm"; os = "linux"; compression = "none";
+			hash-1 { algo = "sha256"; };
+		};
+		fdt-1 {
+			description = "DTB + ctnand.dtbo";
+			data = /incbin/("merged.dtb");
+			type = "flat_dt"; arch = "arm"; compression = "none";
+			hash-1 { algo = "sha256"; };
+		};
+	};
+	configurations {
+		default = "conf-1";
+		conf-1 { kernel = "kernel-1"; ramdisk = "ramdisk-1"; fdt = "fdt-1"; };
+	};
+};
+'''
+
+# The format before ctnand-bootchain (tests/bench/make-fit.sh): no ctnand,*
+# properties, so no generation
+LEGACY_ITS = '''/dts-v1/;
+/ {
+	description = "ctnand %(slot)s";
+	#address-cells = <1>;
+	images {
+		kernel-1 {
+			description = "kernel"; data = /incbin/("kernel");
+			type = "kernel"; arch = "arm"; os = "linux"; compression = "none";
+			load = <0x42000000>; entry = <0x42000000>;
+			hash-1 { algo = "sha256"; };
+		};
+		ramdisk-1 {
+			description = "initrd"; data = /incbin/("initrd");
+			type = "ramdisk"; arch = "arm"; os = "linux"; compression = "none";
+			hash-1 { algo = "sha256"; };
+		};
+		fdt-1 {
+			description = "dtb + ctnand.dtbo"; data = /incbin/("merged.dtb");
+			type = "flat_dt"; arch = "arm"; compression = "none";
+			hash-1 { algo = "sha256"; };
+		};
+	};
+	configurations {
+		default = "conf-1";
+		conf-1 { kernel = "kernel-1"; ramdisk = "ramdisk-1"; fdt = "fdt-1"; };
+	};
+};
+'''
 
 
 def run(*cmd):
@@ -109,7 +190,18 @@ def make_ubi(work, name, files, drop=(), add=None):
         return f.read()
 
 
-def make_fit(work, name, kernel, initrd, bootargs):
+def bootchain_fit():
+    """fit.py of ctnand-bootchain, or None without the tool."""
+    if not I.BOOTCHAIN:
+        return None
+    sys.path.insert(0, I.BOOTCHAIN)
+    from ctnand_bootchain import fit    # noqa: E402
+    return fit
+
+
+def make_fit(work, name, kernel, initrd, bootargs, slot, generation=None):
+    """FIT for slot "boot-a" or "boot-b" in the format of ctnand-bootchain
+    with that generation, or in the older format without one (None)."""
     d = os.path.join(work, "fit-" + name)
     os.makedirs(d, exist_ok=True)
     for fn, data in (("kernel", kernel), ("initrd", initrd)):
@@ -118,41 +210,101 @@ def make_fit(work, name, kernel, initrd, bootargs):
     merged = os.path.join(d, "merged.dtb")
     run("fdtoverlay", "-i", DTB, "-o", merged, DTBO)
     run("fdtput", "-t", "s", merged, "/chosen", "bootargs", bootargs)
+    meta = dict(slot=slot, release=KVER_A, generation=generation, created=SOURCE_DATE, load=0x42000000,
+                source_id=hashlib.sha256(kernel + initrd + bootargs.encode()).hexdigest()[:32],
+                description="ctnand FIT %s: Linux %s" % (slot, KVER_A))
     its = os.path.join(d, "slot.its")
     with open(its, "w") as f:
-        f.write('''/dts-v1/;
-/ {
-	description = "ctnand %s";
-	#address-cells = <1>;
-	images {
-		kernel-1 {
-			description = "kernel"; data = /incbin/("kernel");
-			type = "kernel"; arch = "arm"; os = "linux"; compression = "none";
-			load = <0x42000000>; entry = <0x42000000>;
-			hash-1 { algo = "sha256"; };
-		};
-		ramdisk-1 {
-			description = "initrd"; data = /incbin/("initrd");
-			type = "ramdisk"; arch = "arm"; os = "linux"; compression = "none";
-			hash-1 { algo = "sha256"; };
-		};
-		fdt-1 {
-			description = "dtb + ctnand.dtbo"; data = /incbin/("merged.dtb");
-			type = "flat_dt"; arch = "arm"; compression = "none";
-			hash-1 { algo = "sha256"; };
-		};
-	};
-	configurations {
-		default = "conf-1";
-		conf-1 { kernel = "kernel-1"; ramdisk = "ramdisk-1"; fdt = "fdt-1"; };
-	};
-};
-''' % name)
+        f.write((CONTRACT_ITS if generation is not None else LEGACY_ITS) % meta)
     itb = os.path.join(work, name + ".itb")
-    run(MKIMAGE, "-f", its, itb)
-    shutil.rmtree(d)
+    subprocess.run([MKIMAGE, "-f", its, itb], check=True, stdout=subprocess.DEVNULL,
+                   env=dict(os.environ, SOURCE_DATE_EPOCH=str(SOURCE_DATE)))
     with open(itb, "rb") as f:
-        return f.read()
+        img = f.read()
+    tool = bootchain_fit() if generation is not None else None
+    if tool:
+        # the tool's own builder, on the same files: the same bytes
+        theirs = tool.build(os.path.join(d, "kernel"), os.path.join(d, "initrd"), DTB, DTBO, bootargs,
+                            meta, {"mkimage": MKIMAGE}, workdir=work)
+        info = tool.verify(img)
+        if theirs != img or not info.ok or info.generation != generation or info.slot != slot:
+            sys.exit("mkimages: %s differs from the FIT of ctnand-bootchain's fit.py (%s)"
+                     % (name, "; ".join(info.errors) or "bytes"))
+    shutil.rmtree(d)
+    return img
+
+
+def strings_at(fit):
+    """off_dt_strings, size_dt_strings of a FIT (FDT header)."""
+    return struct.unpack(">I", fit[12:16])[0], struct.unpack(">I", fit[32:36])[0]
+
+
+def make_fit_strings_at(work, name, kernel, bootargs, slot, generation, target, seed):
+    """A FIT whose FDT strings block starts at byte `target`: the initrd is
+    sized to move it there (its data grows the structure block 1:1)."""
+    size = 1 << 20
+    for _ in range(4):
+        initrd = rnd(size, seed)
+        fit = make_fit(work, name, kernel, initrd, bootargs, slot, generation)
+        off = strings_at(fit)[0]
+        if off == target:
+            return fit, initrd
+        size += target - off
+    raise ValueError("cannot place the strings block of %s at %#x" % (name, target))
+
+
+def fdt_prop(blob, path, name):
+    """Value of property `name` of node `path` ("/images/kernel-1") of a
+    flattened device tree, or None."""
+    where = fdt_find(blob, path, name)
+    return blob[where[0]:where[0] + where[1]] if where else None
+
+
+def fdt_find(blob, path, name):
+    """(offset, length) of the value of property `name` of node `path` of a
+    flattened device tree, or None."""
+    off_struct, off_strings = struct.unpack(">II", blob[8:16])
+    want = [p for p in path.split("/") if p]
+    stack, pos = [], off_struct
+    while True:
+        tag = struct.unpack(">I", blob[pos:pos + 4])[0]
+        pos += 4
+        if tag == 1:                                    # FDT_BEGIN_NODE
+            end = blob.index(b"\0", pos)
+            stack.append(blob[pos:end].decode())
+            pos = (end + 4) & ~3
+        elif tag == 2:                                  # FDT_END_NODE
+            stack.pop()
+        elif tag == 3:                                  # FDT_PROP
+            ln, nameoff = struct.unpack(">II", blob[pos:pos + 8])
+            key = blob[off_strings + nameoff:blob.index(b"\0", off_strings + nameoff)].decode()
+            if stack[1:] == want and key == name:
+                return pos + 8, ln
+            pos = (pos + 8 + ln + 3) & ~3
+        elif tag == 9:                                  # FDT_END
+            return None
+
+
+def tool_fits():
+    """The FITs that ctnand-bootchain slot-sync wrote in its QEMU test
+    ($BOOTCHAIN_FITS/boot-a.bin, boot-b.bin), or None: {slot: bytes}."""
+    d = I.BOOTCHAIN_FITS
+    names = {"boot-a": "boot-a.bin", "boot-b": "boot-b.bin"}
+    if not d or not all(os.path.exists(os.path.join(d, n)) for n in names.values()):
+        return None
+    out = {}
+    for slot, n in names.items():
+        with open(os.path.join(d, n), "rb") as f:
+            out[slot] = f.read()
+    return out
+
+
+def set_generation(fit, generation):
+    """The same FIT with another /ctnand,generation, in place (the hashes
+    cover only the images)."""
+    off, ln = fdt_find(fit, "/", "ctnand,generation")
+    assert ln == 4
+    return fit[:off] + struct.pack(">I", generation) + fit[off + 4:]
 
 
 def main(work):
@@ -194,11 +346,31 @@ def main(work):
         "prevconf": make_ubi(work, "prevconf", files, add={
             "/boot/extlinux/extlinux-prev.conf": extlinux_conf((KVER_B,)).encode()}),
     }
-    print("mkimages: FIT slots")
-    fit_a = make_fit(work, "slot-a", kernels["slot-a"], initrds["slot-a"], APPEND + " ctnand.src=slot-a")
-    fit_b = make_fit(work, "slot-b", kernels["slot-b"], initrds["slot-b"], APPEND + " ctnand.src=slot-b")
-    fit_a_bad = bytearray(fit_a)
-    fit_a_bad[len(fit_a) // 3] ^= 0x01         # inside the kernel or initrd data: hash mismatch
+    tool = bootchain_fit()
+    print("mkimages: FIT slots (format of ctnand-bootchain; %s)" %
+          ("each also built by its fit.py at %s: same bytes" % I.BOOTCHAIN if tool else
+           "its fit.py not found, set BOOTCHAIN to compare with it"))
+    args = {s: APPEND + " ctnand.src=" + s for s in ("slot-a", "slot-b")}
+
+    def fit(slot, gen, name=None):
+        key = slot.replace("slot", "boot")
+        return make_fit(work, name or "%s-g%s" % (slot, gen), kernels[slot], initrds[slot], args[slot], key, gen)
+
+    def hash_bad(img):
+        img = bytearray(img)
+        img[len(img) // 3] ^= 0x01         # inside the kernel or initrd data: hash mismatch
+        return bytes(img)
+
+    # default: slot A holds the newer kernel; slot-a.itb and slot-b.itb are
+    # also the slots of tests/linux-ubifs
+    fit_a, fit_b = fit("slot-a", 2, "slot-a"), fit("slot-b", 1, "slot-b")
+    fit_a1, fit_b2 = fit("slot-a", 1), fit("slot-b", 2)
+    fit_a_legacy = fit("slot-a", None, "slot-a-legacy")
+    # slot B with its FDT strings block across the end of the slot's
+    # logical block 3: physical block 39, then 41 (block 40 is bad)
+    kernels["slot-b-edge"] = variant(k_a, 4)
+    fit_b_edge, initrds["slot-b-edge"] = make_fit_strings_at(
+        work, "slot-b-edge", kernels["slot-b-edge"], args["slot-b"], "boot-b", 2, 4 * N.BLOCK - 96, 14)
 
     bad = {"factory": [13, 4093], "worn": [40, 200]}   # boot-a, BBT area, boot-b, UBI area
     allbad = bad["factory"] + bad["worn"]
@@ -206,8 +378,15 @@ def main(work):
     facts = {"kernels": {k: crc(v) for k, v in kernels.items()},
              "initrds": {k: crc(v) for k, v in initrds.items()},
              "kernel_len": {k: len(v) for k, v in kernels.items()},
+             # ctnand.src= in the bootargs of each slot boot path
+             "src": {"slot-a": "slot-a", "slot-b": "slot-b", "slot-b-edge": "slot-b"},
              "zstd_txt": {"path": "/usr/share/ctnand-test/zstd.txt", "crc": crc(text), "len": len(text)},
-             "bad_blocks": bad, "images": {}}
+             "bad_blocks": bad, "fit_builder": I.BOOTCHAIN if tool else None, "images": {}}
+
+    def strings_page(placed, img):
+        """NAND page of the start of the FDT strings block of a placed FIT."""
+        off = strings_at(img)[0]
+        return placed[off // N.BLOCK][1] * N.PPB + off % N.BLOCK // N.PAGE
 
     def build(name, ubi_img=None, slot_a=fit_a, slot_b=fit_b, bbt="both", bad_blocks=True):
         path = os.path.join(work, name + ".nand")
@@ -241,6 +420,11 @@ def main(work):
             first = info["slot_a"][1][1] if len(info["slot_a"]) > 1 else info["slot_a"][0][1]
             info["page_slot_a_mid"] = first * N.PPB + 17
             info["pages_slot_a"] = [info["slot_a"][0][1] * N.PPB + p for p in (0, 3, 100)]
+            info["page_slot_a_head"] = info["slot_a"][0][1] * N.PPB
+            info["page_slot_a_strings"] = strings_page(info["slot_a"], slot_a)
+        if slot_b is not None:
+            info["page_slot_b_head"] = info["slot_b"][0][1] * N.PPB
+            info["page_slot_b_strings"] = strings_page(info["slot_b"], slot_b)
         nand.close()
         facts["images"][name] = info
         print("mkimages: %-14s %s" % (name, ", ".join("%s=%s" % (k, v) for k, v in info.items()
@@ -251,13 +435,37 @@ def main(work):
     build("nooverlay", ubi["nooverlay"])
     build("noconf", ubi["noconf"])
     build("nofs", None)
-    build("nofs-slota-bad", None, slot_a=bytes(fit_a_bad))
+    build("nofs-slota-bad", None, slot_a=hash_bad(fit_a))
     build("nofs-slota-erased", None, slot_a=None)
     build("nofs-noslots", None, slot_a=None, slot_b=None)
     build("nobbt", ubi["good"], bbt="none", bad_blocks=False)
     build("bbt-mainonly", ubi["good"], bbt="main")
     build("noslots", ubi["good"], slot_a=None, slot_b=None)
     build("prevconf-noslots", ubi["prevconf"], slot_a=None, slot_b=None)
+    # slot order by generation (filesystem unusable, except good-b-newer)
+    build("nofs-b-newer", None, slot_a=fit_a1, slot_b=fit_b2)
+    build("nofs-gen-equal", None, slot_a=fit_a, slot_b=fit_b2)
+    build("nofs-b-newer-b-bad", None, slot_a=fit_a1, slot_b=hash_bad(fit_b2))
+    build("nofs-a-legacy", None, slot_a=fit_a_legacy, slot_b=fit_b)
+    build("nofs-both-bad", None, slot_a=hash_bad(fit_a), slot_b=hash_bad(fit_b))
+    build("nofs-b-edge", None, slot_a=fit_a1, slot_b=fit_b_edge)
+    build("nofs-nobad-b-newer", None, slot_a=fit_a1, slot_b=fit_b2, bbt="none", bad_blocks=False)
+    build("good-b-newer", ubi["good"], slot_a=fit_a1, slot_b=fit_b2)
+
+    # the FITs that ctnand-bootchain slot-sync wrote in its QEMU test: slot A
+    # generation 1, slot B generation 2, the same kernel and initrd
+    real = tool_fits()
+    if real:
+        for s, path in (("a", "tool-slot-a"), ("b", "tool-slot-b")):
+            img = real["boot-" + s]
+            facts["kernels"][path] = crc(fdt_prop(img, "/images/kernel-1", "data"))
+            facts["initrds"][path] = crc(fdt_prop(img, "/images/ramdisk-1", "data"))
+            facts["src"][path] = "slot-" + s
+        print("mkimages: FITs of ctnand-bootchain slot-sync from %s" % I.BOOTCHAIN_FITS)
+        build("tool", None, slot_a=real["boot-a"], slot_b=real["boot-b"])
+        build("tool-a-newer", None, slot_a=set_generation(real["boot-a"], 3), slot_b=real["boot-b"])
+    else:
+        print("mkimages: no FITs of ctnand-bootchain slot-sync (BOOTCHAIN_FITS): the tool-* scenarios are skipped")
 
     with open(os.path.join(work, "facts.json"), "w") as f:
         json.dump(facts, f, indent=1, sort_keys=True)

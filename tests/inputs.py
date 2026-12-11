@@ -41,6 +41,20 @@ QEMU_RIG = os.environ.get("QEMU_RIG") or next(
     os.path.join(DL, "ctnand-qemu-rig", "out"))
 
 
+# ctnand-bootchain, the Linux tool that writes the FIT slots (package source
+# directory "ctnand-bootchain" of cubietruck-nand/ctnand-debian/bootchain).
+# Optional: when present, tests/sandbox/mkimages.py builds the slot FITs with
+# its fit.py as well and requires the same bytes, and takes the FITs that its
+# QEMU test wrote ($BOOTCHAIN_FITS, default <bootchain>/work/qemu/results:
+# boot-a.bin, boot-b.bin) for two more scenarios.
+BOOTCHAIN = os.environ.get("BOOTCHAIN") or next(
+    (d for d in (os.path.join(os.path.dirname(UB), "cubietruck-nand", "ctnand-debian", "bootchain",
+                              "ctnand-bootchain"),)
+     if os.path.exists(os.path.join(d, "ctnand_bootchain", "fit.py"))), None)
+BOOTCHAIN_FITS = os.environ.get("BOOTCHAIN_FITS") or (
+    os.path.join(os.path.dirname(BOOTCHAIN), "work", "qemu", "results") if BOOTCHAIN else None)
+
+
 def require(*paths):
     """Exit with a hint if an input is missing."""
     missing = [p for p in paths if not os.path.exists(p)]
