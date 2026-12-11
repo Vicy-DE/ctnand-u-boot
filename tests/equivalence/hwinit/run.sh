@@ -220,7 +220,7 @@ python3 -I "$HERE/hwinit.py" \
 log "report: $REPORT/REPORT.md"
 if [ "$RECORD" = 1 ]; then
 	cp "$REPORT"/* "$HERE/report/"
-	[ -s "$HERE/report/runs.log" ] || printf '# SPDX-License-Identifier: GPL-2.0-or-later\n# every recorded run of run.sh: time (UTC), repository HEAD, proven side, overall result\n' > "$HERE/report/runs.log"
+	[ -s "$HERE/report/runs.log" ] || printf '# SPDX-License-Identifier: GPL-2.0-or-later\n# recorded runs of run.sh: time (UTC), repository HEAD, proven side (archive or rebuild), overall result\n' > "$HERE/report/runs.log"
 	printf '%s  %s  %s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$head_id" \
 		"$([ "$ARCHIVE" = 1 ] && echo archive || echo rebuild)" \
 		"$(tail -n1 "$REPORT/summary.txt")" >> "$HERE/report/runs.log"

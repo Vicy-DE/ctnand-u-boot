@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# every run of run.sh: time (UTC), repository HEAD, overall result
+# recorded runs of run.sh: time (UTC), repository HEAD, proven side (archive or rebuild; not listed in the older lines), overall result
 2026-12-11T00:27:00Z  40fd379  OVERALL EXPECTED-DIFF
 2026-12-11T00:28:39Z  40fd379  OVERALL EXPECTED-DIFF
 2026-12-11T00:29:20Z  894c9ff  OVERALL EXPECTED-DIFF
@@ -14,3 +14,4 @@
 2026-12-11T00:56:25Z  df76d56  OVERALL UNEXPECTED-DIFF
 2026-12-11T00:57:07Z  df76d56  OVERALL EXPECTED-DIFF
 2026-12-11T01:00:24Z  7b85f0d  archive  OVERALL EXPECTED-DIFF
+2026-12-11T01:15:33Z  2cc6a98  archive  OVERALL EXPECTED-DIFF
