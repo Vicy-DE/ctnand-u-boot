@@ -449,6 +449,14 @@ def main(work):
     build("nofs-b-gen-wide", None, slot_a=fit_a1, slot_b=fit_b_wide)
     build("nofs-gen-max", None, slot_a=fit_a_max1, slot_b=fit_b_max)
     build("good-b-newer", ubi["good"], slot_a=fit_a1, slot_b=fit_b2)
+    build("good-b-newer-b-bad", ubi["good"], slot_a=fit_a1, slot_b=hash_bad(fit_b2))
+
+    # a FEL boot script as sunxi-fel passes it (tests/sandbox/bootcount.py):
+    # boots the FIT that sunxi-fel would have written to RAM
+    with open(os.path.join(work, "fel.cmd"), "w") as f:
+        f.write("echo ctnand-test: FEL script runs\nsetenv bootargs\nbootm 0x4c000000\n")
+    run(MKIMAGE, "-A", "arm", "-O", "linux", "-T", "script", "-C", "none", "-n", "ctnand FEL test",
+        "-d", os.path.join(work, "fel.cmd"), os.path.join(work, "fel.scr"))
 
     # the FITs that ctnand-bootchain slot-sync wrote in its QEMU test: slot A
     # generation 1, slot B generation 2, the same kernel and initrd

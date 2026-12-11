@@ -26,9 +26,12 @@ image between its first and its last "ctsim" line. A scenario whose
 image mkimages.py did not build (tool-* without the FITs of
 ctnand-bootchain) is skipped.
 
-Usage: run.py [-j N] [--env-out DIR] [scenario...]
+Usage: run.py [-j N] [--env-out DIR] [--variant rr-bc] [scenario...]
   --env-out DIR   take <variant>/u-boot-initial-env from DIR instead of out/
                   (to run the scenarios with the environment of another build)
+  --variant rr-bc the shipped combination: the sandbox-rr-bc build (P6 and
+                  P9 compiled in) and the environment of ctnand-rr-bc for
+                  every scenario; logs in runs-rr-bc/
 """
 
 import argparse
@@ -50,6 +53,7 @@ SANDBOX_DTB = os.path.join(OUT, "sandbox/u-boot.dtb")
 ENV = {"ctnand": os.path.join(OUT, "ctnand/u-boot-initial-env"),
        "ctnand-bc": os.path.join(OUT, "ctnand-bc/u-boot-initial-env")}
 SCRATCH_ADDR = "0x30000000"     # sandbox RAM is 1.5 GiB; the board's addresses stay valid
+RUNS, RESULTS = "runs", "sandbox-results.json"      # below WORK
 
 
 def F(key, idx=None):
@@ -268,7 +272,7 @@ def run_sandbox(d, image, faults, env, cmds, timeout, console_in=None):
     script = ("load hostfs - %s %s; env import -d -t %s ${filesize}; " %
               (SCRATCH_ADDR, ENV[env], SCRATCH_ADDR)) + cmds
     try:
-        p = subprocess.run([SANDBOX, "-d", SANDBOX_DTB, "--ctsim", nand, "-c", script],
+        p = subprocess.run([SANDBOX, "-d", SANDBOX_DTB, "--ctsim", nand] + (["-c", script] if cmds else []),
                            cwd=d, capture_output=True, timeout=timeout, input=console_in or b"")
         log = (p.stdout + p.stderr).decode(errors="replace")
         if p.returncode not in (0, 1):
@@ -289,7 +293,7 @@ def run_one(name, facts, timeout):
                 "flips": [(resolve(facts, image, p), n) for p, n in faults.get("flips", [])],
                 "bad": faults.get("bad", [])}
     subst = {"zstd_path": facts["zstd_txt"]["path"], "zstd_crc": facts["zstd_txt"]["crc"]}
-    log = run_sandbox(os.path.join(WORK, "runs", name), facts["images"][image]["path"],
+    log = run_sandbox(os.path.join(WORK, RUNS, name), facts["images"][image]["path"],
                       resolved, env, cmds % subst, timeout,
                       NOISE if name == "serial-noise" else None)
     must = [m if isinstance(m, tuple) else m % subst for m in must]
@@ -363,11 +367,19 @@ def main():
     ap.add_argument("-j", type=int, default=os.cpu_count())
     ap.add_argument("-t", "--timeout", type=int, default=300)
     ap.add_argument("--env-out", metavar="DIR", help="directory with <variant>/u-boot-initial-env")
+    ap.add_argument("--variant", choices=("rr-bc",), help="sandbox-rr-bc with the ctnand-rr-bc environment")
     ap.add_argument("names", nargs="*")
     args = ap.parse_args()
+    global SANDBOX, SANDBOX_DTB, RUNS, RESULTS
     if args.env_out:
         for v in ENV:
             ENV[v] = os.path.join(os.path.abspath(args.env_out), v, "u-boot-initial-env")
+    if args.variant:
+        SANDBOX = os.path.join(OUT, "sandbox-rr-bc/u-boot")
+        SANDBOX_DTB = os.path.join(OUT, "sandbox-rr-bc/u-boot.dtb")
+        for v in ENV:
+            ENV[v] = os.path.join(os.path.abspath(args.env_out or OUT), "ctnand-rr-bc", "u-boot-initial-env")
+        RUNS, RESULTS = "runs-rr-bc", "sandbox-rr-bc-results.json"
     I.require(os.path.join(WORK, "facts.json"), SANDBOX, SANDBOX_DTB, *ENV.values())
     with open(os.path.join(WORK, "facts.json")) as f:
         facts = json.load(f)
@@ -392,11 +404,11 @@ def main():
                   (status, name, booted or "-", "-" if reads is None else reads, attaches))
             for e in errs:
                 print("        " + e)
-    with open(os.path.join(WORK, "sandbox-results.json"), "w") as f:
+    with open(os.path.join(WORK, RESULTS), "w") as f:
         json.dump(results, f, indent=1, sort_keys=True)
     print("%d/%d scenarios passed%s; logs in %s" % (len(names) - fails - skips, len(names) - skips,
                                                    ", %d skipped" % skips if skips else "",
-                                                   os.path.join(WORK, "runs")))
+                                                   os.path.join(WORK, RUNS)))
     return 1 if fails else 0
 
 
