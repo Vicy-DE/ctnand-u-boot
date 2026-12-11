@@ -21,7 +21,7 @@ tests/equivalence/hwinit/run.sh
 
 Each `run.sh` has `--help`. `tests/run-all.sh` (`make test`) runs both as
 `equiv-format` and `equiv-hwinit`. A run takes about 5 s (format) and about
-2 minutes (hwinit: it builds four U-Boot trees; a second run reuses them).
+2 minutes (hwinit: it builds five U-Boot trees; a second run reuses them).
 Exit status: 0 passed, 1 failed, 77 skipped because the host cannot run the
 test (the reason is printed).
 

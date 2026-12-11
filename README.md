@@ -95,9 +95,10 @@ Applied after the base series, depending on the variant:
 | ID | Patch | What it does | Tested off-hardware |
 |---|---|---|---|
 | P6 | `P6-hynix-h27ucg8t2atr-read-retry.patch`, fetched from ctnand-readretry | Hynix read-retry in U-Boot proper | build only; **hardware** |
-| P9 | `patches/bootcount/` (3 patches) | optional boot counter in the AXP209 data buffer and `altbootcmd`; fixes the `pmic_bus.h` header guard first | build; `altbootcmd` in the sandbox; **register behaviour on hardware** |
+| P9 | `patches/bootcount/` (3 patches) | boot counter in the AXP209 data buffer and `altbootcmd` (a FEL script first, then the slots); fixes the `pmic_bus.h` header guard first; part of the shipped default `ctnand-rr-bc` | build; the counter across simulated resets on an emulated AXP209, with P6 present (`bootcount.py`); `altbootcmd` in the sandbox; **register behaviour on hardware** |
 | P5 | `patches/spl-test/` (1 patch) | TEST ONLY: an SPL that loads U-Boot from NAND when started over FEL | build only; **hardware** |
 | T1 | `patches/sandbox/` (5 patches) | TEST ONLY: three sandbox fixes, a NAND emulator with the chip's geometry, and a boot report | it is the test vehicle |
+| T2 | `patches/sandbox-bc/` (1 patch) | TEST ONLY: the sunxi PMIC bus helpers for the sandbox, the AXP209's registers in a host file, so that P9's backend runs unchanged across simulated resets (variant `sandbox-rr-bc`) | test vehicle of `bootcount.py` |
 
 The gaps in the IDs: P5, P6 and P9 are the stacks above, and P7 (an SLC
 mode) was dropped by the design. An older boot chain for this board patched
@@ -157,16 +158,23 @@ bad header or a bad data CRC, copy B in block 6.
 | ECC bitflips at or above the threshold (30 or more of 40) | data used, nothing written | `bitflips-fs-and-slot`, `bitflips-slot` |
 | nothing bootable | rescue media, prompt, reset after 120 s | `nothing-bootable` (the reset: config check only) |
 | serial noise during the boot | no effect, no menu prompt | `serial-noise` |
-| boot limit reached (P9) | slots first, the newer one first, see below | `altbootcmd-*` |
+| boot limit reached (P9) | a FEL script if there is one, then the slots, the newer one first, see below | `altbootcmd-*`, `bootcount.py` |
 
-**With the boot counter (variant `ctnand-bc`, P9):** after 3 starts without
-a completed boot, `altbootcmd` runs instead of `bootcmd`: the FIT slots
-(`ctnand_slots`, so the newer one first: `altbootcmd-slots-first`,
-`altbootcmd-newest-slot`), then
-`extlinux-prev.conf`, then `extlinux.conf`, then the rescue media. The slots
-come first because they do not depend on UBI or UBIFS, which also covers a
-U-Boot that crashes or hangs in filesystem code. Both extlinux files are
-tried on one UBI attach and one UBIFS mount.
+**With the boot counter (P9; the shipped default `ctnand-rr-bc`, and
+`ctnand-bc`):** U-Boot counts every start in AXP209 register 0x04 (magic
+0xbc in 0x05), which survives a reset. After 3 starts without a completed
+boot, `altbootcmd` runs instead of `bootcmd`: a FEL script if the board was
+FEL-booted with one (as in `bootcmd`; a FEL boot is deliberate and must not
+be overridden by a crash loop), then the FIT slots (`ctnand_slots`, the
+newer one first), then `extlinux-prev.conf`, then `extlinux.conf`, then the
+rescue media. The slots come before the filesystem because they do not
+depend on UBI or UBIFS, which also covers a U-Boot that crashes or hangs in
+filesystem code. Both extlinux files are tried on one UBI attach and one
+UBIFS mount. `tests/sandbox/bootcount.py` runs this with P9's own code on an
+emulated AXP209, through the board's autoboot, over several resets: a crash
+loop boots `l0` three times, then the newer slot without touching UBI;
+clearing register 0x04 (what Linux does after a completed boot) starts the
+count again; a FEL script runs first below and above the limit.
 
 ### Cost of each path
 
@@ -201,6 +209,47 @@ UBI fastmap, because Debian's kernel does not maintain one, so every boot
 scans all blocks. And `sysboot` loads the initrd before the kernel, so a
 label with an unreadable kernel costs a full initrd read first; u-boot-menu's
 rescue labels double that.
+
+## FEL boot (installer from RAM)
+
+`u-boot-sunxi-with-spl.bin` of any board variant boots over USB in FEL mode
+(FEL button, or a board without a bootable SPL). A U-Boot boot script that
+`sunxi-fel` writes into RAM runs before anything is read from the NAND:
+`ctnand_bootcmd` starts with `ctnand_fs`, whose first boot target is `fel`,
+and with the boot counter `altbootcmd` also runs it first. The script is a
+legacy script image (`mkimage -T script`); its address is the environment's
+`scriptaddr`, **0x43100000**. For the shipped variant:
+
+```
+mkimage -A arm -O linux -T script -C none -n installer -d install.cmd install.scr
+sunxi-fel -v uboot out/ctnand-rr-bc/u-boot-sunxi-with-spl.bin \
+    write 0x42000000 vmlinuz \
+    write 0x43000000 sun7i-a20-cubietruck.dtb \
+    write 0x43400000 initrd.img \
+    write 0x43100000 install.scr
+```
+
+`uboot` loads the SPL, which sets up the DRAM and returns to FEL, then
+U-Boot proper; it starts U-Boot after the other `write` commands. For a
+file that is a script image, `sunxi-fel` puts its address into the SPL
+header (`fel_script_address`); U-Boot's `misc_init_r()` then sets
+`fel_booted=1` and `fel_scriptaddr=43100000`, and `bootcmd_fel` runs
+`source ${fel_scriptaddr}`. The other addresses are those of the
+environment (`kernel_addr_r` 0x42000000, `fdt_addr_r` 0x43000000,
+`ramdisk_addr_r` 0x43400000; the script must stay below `pxefile_addr_r`
+0x43200000). An `install.cmd` for these files, for example:
+
+```
+setenv bootargs console=ttyS0,115200 <arguments of the installer>
+bootz 0x42000000 0x43400000:<size of initrd.img in hex> 0x43000000
+```
+
+The keyed autoboot waits 1 s first (stop string `ctnand`). FEL boots are
+counted by P9 like any start. Off hardware, `bootcount.py` (`fel-*`) checks
+the U-Boot side: with `fel_booted` and `fel_scriptaddr` set as
+`misc_init_r()` sets them and a script image at 0x43100000, the script runs
+first, below and above the boot limit, and neither UBI nor a slot is read.
+`sunxi-fel` itself was not run here.
 
 ## FIT slot contract
 
@@ -265,13 +314,16 @@ directly. The `ro` flag is what makes the attach read-only.
 |---|---|---|
 | `ctnand` | base | production image without read-retry |
 | `ctnand-rr` | base + P6 | production image with read-retry |
-| `ctnand-bc` | base + P6 + P9 | optional boot counter |
+| `ctnand-rr-bc` | base + P6 + P9 | **the shipped default** (u-boot-cubietruck-nand): read-retry and the boot counter; P6 is required |
+| `ctnand-bc` | base + P6 (if present) + P9 | the same bytes as `ctnand-rr-bc` when P6 is present; without P6 the boot counter alone |
 | `ctnand-t3` | base + P6 + P5 | bench test T3 only; never written to flash |
 | `sandbox` | base + T1 | host build for `tests/` |
+| `sandbox-rr-bc` | base + P6 + P9 + T1 + T2 | host build for `tests/`: the shipped combination, with the board's autoboot |
 | `pristine` | none | warning baseline for `tests/` |
 
-`./build.sh` builds the first four, `./build.sh --all` all six,
-`./build.sh --list` shows them.
+`./build.sh` builds the first five, `./build.sh --all` all eight,
+`./build.sh --list` shows them. Without P6, `ctnand-rr`, `ctnand-rr-bc` and
+`sandbox-rr-bc` are skipped.
 
 | File in `out/<variant>/` | Use |
 |---|---|
@@ -287,10 +339,10 @@ Sizes with gcc 15.2:
 
 | | Size | Limit | Free |
 |---|---|---|---|
-| SPL `u-boot-spl.bin` (`ctnand-bc`: 22 984 B, `ctnand-t3`: 22 888 B) | 22 976 B | 24 480 B (`SPL_MAX_SIZE`) | 1 504 B |
-| `u-boot.img`, `ctnand` | 799 596 B | 2 088 960 B (one block minus one page) | 61 % |
-| `u-boot.img`, `ctnand-rr` | 802 628 B | | |
-| `u-boot.img`, `ctnand-bc` | 803 772 B | | |
+| SPL `u-boot-spl.bin` (`ctnand-rr-bc` and `ctnand-bc`: 22 984 B, 1 496 B free; `ctnand-t3`: 22 888 B) | 22 976 B | 24 480 B (`SPL_MAX_SIZE`) | 1 504 B |
+| `u-boot.img`, `ctnand` | 800 740 B | 2 088 960 B (one block minus one page) | 61 % |
+| `u-boot.img`, `ctnand-rr` | 803 772 B | | |
+| `u-boot.img`, `ctnand-rr-bc`, `ctnand-bc` | 804 948 B | | 61 % |
 
 `build.sh` and `tests/check-static.py` fail when a limit is exceeded. P2 and
 P14 are the only patches in the SPL and cost 112 B and 72 B.
@@ -299,7 +351,7 @@ The SPL's size has a second limit, which no build step checks. Until DRAM
 is up, its stack lies in the SRAM directly above its image, and a longer
 image leaves less of it. `tests/check-static.py` computes the worst-case
 stack of that phase from the SPL ELF (464 B) and fails when less than 512 B
-would stay free; the margin is 784 B (776 B for `ctnand-bc`). If a later compiler eats the
+would stay free; the margin is 784 B (776 B for `ctnand-rr-bc` and `ctnand-bc`). If a later compiler eats the
 SPL's reserve, two config switches give it back; they are measured but not
 applied, because they change SPL code that only hardware can test:
 `CONFIG_DYNAMIC_CRC_TABLE=y` (−924 B, the CRC table moves to BSS) and
@@ -390,15 +442,17 @@ after `make fetch`.
 
 | Test | What | Result |
 |---|---|---|
-| build | six variants; every fragment line in `.config`; size limits | PASS |
-| `check-reproducible.sh` | second build in another directory | PASS, 8 outputs identical |
-| `check-patches.sh` | U-Boot's `checkpatch.pl` on every patch | PASS, 20 patches |
-| `check-static.py` | partitions against `layout.json`, all `ro`, bad-block table blocks uncovered; config assertions; boot order and fallbacks of the default environment, the slot order of the FIT slot contract, every command of the ctnand scripts read-only and built in, no write command in it; the default environment against that of d580237 (`tests/env-baseline/`), every difference explained; U-Boot's DTB; image headers, CRCs and sizes; the SPL's SRAM stack margin (at least 512 B); every patch in a series, authorship, SPDX tags; `MANIFEST` hashes; license | PASS, 469 checks |
+| build | eight variants; every fragment line in `.config`; size limits | PASS |
+| `check-reproducible.sh` | second build of `ctnand` and of `ctnand-rr-bc` in another directory | PASS, 8 outputs and MANIFEST identical, each |
+| `check-patches.sh` | U-Boot's `checkpatch.pl` on every patch | PASS, 21 patches |
+| `check-static.py` | partitions against `layout.json`, all `ro`, bad-block table blocks uncovered; config assertions; boot order and fallbacks of the default environment, the slot order of the FIT slot contract, every command of the ctnand scripts read-only and built in, no write command in it; the default environment against that of d580237 (`tests/env-baseline/`), every difference explained; U-Boot's DTB; image headers, CRCs and sizes; the SPL's SRAM stack margin (at least 512 B); every patch in a series, authorship, SPDX tags; `MANIFEST` hashes; license | PASS, 614 checks |
 | `check-warnings.py` | every compiler warning also occurs in the unpatched tree with the same config; none in files the patches touch in the sandbox build | PASS, 0 new |
 | `tests/sandbox/` | the U-Boot sandbox with the base series, running the unchanged default environment of the ARM build on an emulated NAND with the chip's ID and geometry (8 GiB sparse image). UBIFS from Debian's `mkfs.ubifs` 2.3.0 with zstd; a real Debian armmp zImage, the Cubietruck DTB and the ctnand overlay; FIT slots in the format of ctnand-bootchain made with the tree's `mkimage` (and with the tool's `fit.py` when `BOOTCHAIN` is set: same bytes, same generation) | PASS, 47 of 47 scenarios (45 without the tool's QEMU FITs, 2 skipped) |
+| `tests/sandbox/run.py --variant rr-bc` | the same scenarios on `sandbox-rr-bc` (P6 and P9 compiled in) with the environment of the shipped `ctnand-rr-bc` | PASS, 47 of 47 |
+| `tests/sandbox/bootcount.py` | P9 with P6 present: real autoboots of `sandbox-rr-bc` (preboot imports the `ctnand-rr-bc` environment), several per sequence on one emulated AXP209: crash loop to the newer slot, counter reset, lost magic, broken newer slot, no slot, FEL script below and above the limit; P6 detects the chip and stays off on the emulator (no `cmd_ctrl`) | PASS, 6 of 6 sequences |
 | `tests/linux-ubifs/` | QEMU: Debian's 6.12 kernel writes the root UBIFS through mlcguard on a simulated MLC NAND (3904 blocks): clean install, upgrade followed by a reset, and power cuts at 5 upper-page and 5 lower-page positions of the upgrade (the last upper-page position lies after its end). Each flash image is then booted by this U-Boot | PASS, 12 of 12 |
 | `tests/equivalence/format/` | the drivers' own code (SPL reader with P14, U-Boot, Linux 6.12, the BSP driver, the image builder) on one register-level model of the NAND controller: can the boot ROM, the SPL, U-Boot and Linux read what the new stack writes; ECC limits; the SPL's fallback to copy B | PASS: 28 rows, 0 FAIL (3 differ from the BSP format without effect) |
-| `tests/equivalence/hwinit/` | configuration, device tree and machine code of the SPL and U-Boot against the U-Boot that boots the boards today, function by function | PASS: no unexpected difference; DRAM, clock, PMIC, UART and pinmux code identical |
+| `tests/equivalence/hwinit/` | configuration, device tree and machine code of the SPL and U-Boot against the U-Boot that boots the boards today, function by function; R2: the shipped `ctnand-rr-bc` against `ctnand-rr` | PASS: no unexpected difference; DRAM, clock, PMIC, UART and pinmux code identical; R2: P9 adds only the boot counter, its PMIC bus helpers in U-Boot proper and a dead read of `gd->flags` in the SPL |
 
 The emulator sits below the unmodified raw NAND core, so `nand_base`,
 `nand_bbt` with P4, the `nand` command, mtdparts, UBI and UBIFS run as on the
@@ -466,9 +520,11 @@ This U-Boot relies on the following, which the installed system must provide.
   mlcguard (finding 4). `tests/bench/make-fit.sh` makes a FIT without a
   generation, for bench test T6 from RAM; in a slot it would count as
   generation 0.
-- **Boot counter reset (P9, `ctnand-bc` only)**: once the boot is complete,
-  write 0 to AXP209 register 0x04: `i2cset -f -y 0 0x34 0x04 0`. Otherwise
-  the fourth start runs `altbootcmd`. Also needed: `extlinux-prev.conf` for
+- **Boot counter reset (P9: the shipped `ctnand-rr-bc`, and `ctnand-bc`)**:
+  once the boot is complete, write 0 to AXP209 register 0x04:
+  `i2cset -f -y 0 0x34 0x04 0` (`ctnand-bootchain bootcount-reset`).
+  Otherwise the fourth start runs `altbootcmd`. FEL boots count too, so an
+  installer started over FEL should clear it as well. Also needed: `extlinux-prev.conf` for
   the previous kernel, and `panic=10` so that a kernel that cannot mount its
   root resets and is counted.
 - P6 writes chip registers only and returns the chip to the default read

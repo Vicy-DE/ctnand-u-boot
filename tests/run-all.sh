@@ -28,7 +28,7 @@ Builds every variant, then runs every off-hardware test:
   equiv-format  on-flash page format: the drivers' own code on a model of
                 the NAND controller (tests/equivalence/format)
   equiv-hwinit  hardware init of the SPL and U-Boot against the proven
-                U-Boot (tests/equivalence/hwinit; builds four more trees)
+                U-Boot (tests/equivalence/hwinit; builds five more trees)
 
   --no-build        test the existing out/ (the reproducibility test still builds)
   --no-qemu         skip linux-ubifs

@@ -27,7 +27,14 @@ erases or programs the NAND. Stage 2 writes the NAND and is separated below.
 - Remove the SD card and USB sticks unless a step needs them. The rescue
   step boots from them.
 - `$OUT` below is this repository's `out/` directory. Use `ctnand-rr`
-  instead of `ctnand` if read-retry is under test.
+  instead of `ctnand` if read-retry is under test, and `ctnand-rr-bc`, the
+  variant that the package ships, for everything that the shipped boot
+  chain does (boot counter, T7, T14).
+- An installer or other program from RAM over FEL: README, "FEL boot"
+  (`sunxi-fel -v uboot ... write 0x43100000 install.scr`). The script runs
+  before U-Boot reads the NAND. With `ctnand-rr-bc` a FEL boot is counted
+  like any start; the installer should clear the counter
+  (`i2cset -f -y 0 0x34 0x04 0`).
 
 ## Stage 1: FEL, RAM only, no NAND writes
 

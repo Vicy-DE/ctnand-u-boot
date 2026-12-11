@@ -2,7 +2,7 @@
 # Hardware-init equivalence: proven U-Boot vs ctnand U-Boot
 
 **Question.** Does the ctnand U-Boot (2023.01 + `patches/`, variant
-`ctnand`; also `ctnand-rr` with P6) initialise the Cubietruck hardware
+`ctnand`; also `ctnand-rr` with P6 and the shipped `ctnand-rr-bc` with P6 and P9) initialise the Cubietruck hardware
 in the same way as the U-Boot that booted boards #2–#4? That covers
 DRAM, clocks, PMIC, UART, pinmux and the SPL NAND loader settings.
 Every difference must be shown and judged.
@@ -56,6 +56,7 @@ none of them touches DRAM, clock, PMIC, UART or pinmux initialisation.
 | L1 | SPL NAND loader | EXPECTED-DIFF: copy A at 0x800000 (block 4), loaded as before; P2 adds copy B at block 6 and CRC checks; the reader's source differs only inside `nand_read_buffer()` (P14) |
 | S1 | size budget | EXPECTED-DIFF: SPL 21428 → 22976 B of 24480 B; same eGON header and length |
 | R1 | ctnand-rr vs ctnand | EXPECTED-DIFF: same SPL code; U-Boot proper differs only by P6 |
+| R2 | ctnand-rr-bc (the shipped default, P6 + P9) vs ctnand-rr | EXPECTED-DIFF: the bootcount options; SPL: `board_init_r` only, where U-Boot's own `bootcount_inc()` call reduces to one read of `gd->flags` (the SPL has empty `bootcount_load/store`); U-Boot proper: the sunxi PMIC bus helpers (`pmic_bus_init/read/write`) and `uclass_get_device_by_driver`, linked in for P9's AXP209 backend; no other hardware-related symbol differs |
 
 ## Which binaries are "proven" (P1, P2)
 
@@ -88,7 +89,7 @@ configurations is valid.
 The 3 changed sources are a pylibfdt Makefile stub, the ct3
 `nand_block_checkbad() { return 0; }` hack and the nfc node in the board DTS.
 
-On the new side, `run.sh` builds `ctnand` and `ctnand-rr` with
+On the new side, `run.sh` builds `ctnand`, `ctnand-rr` and `ctnand-rr-bc` with
 `KEEP_BUILD=1 ./build.sh` in the work directory, again whenever the patches,
 the configuration fragments or `inputs.lock` change. P3 checks that every
 output matches the repository's `out/ctnand` byte for byte. It also checks
