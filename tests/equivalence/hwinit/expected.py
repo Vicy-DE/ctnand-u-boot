@@ -120,6 +120,12 @@ SPL_SYMBOLS = {
         '"SPL: U-Boot copy at 0x800000 bad (<err>), trying 0xc00000" and loads copy B'),
     'spl_nand_load_copy': ({'ONLY-B'}, 'P2',
         'spl_nand_load_element() (inlined, unchanged) + data CRC check of this copy'),
+    'nand_spl_load_image': ({'CODE'}, 'P14',
+        'sunxi_nand_spl.c: nand_read_buffer(), which GCC inlines here together with the format '
+        'detection, keeps the seed period in a register and restores it when the re-read of an '
+        'uncorrectable page fails, and does not retry with a period of 0. The register allocation of '
+        'the whole function changes with it; item L1 checks that the source differs only inside '
+        'nand_read_buffer(). Runs after DRAM init, on the DRAM stack'),
 }
 
 # U-Boot proper, hardware-related files only (see HW_PREFIXES in hwinit.py)

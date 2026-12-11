@@ -14,7 +14,7 @@ IDENTICAL  PASS             func   cpu_init_cp15                            arch
 IDENTICAL  PASS             func   cpu_init_crit                            arch/arm/cpu/armv7/start.S           CPU start-up, vectors, cache 
 IDENTICAL  PASS             func   sdelay                                   arch/arm/cpu/armv7/syslib.c          CPU start-up, vectors, cache 
 RELOC      PASS             func   _main                                    arch/arm/lib/crt0.S                  CPU start-up, vectors, cache 
-IDENTICAL  PASS             func   __div0                                   arch/arm/lib/div0.c                  CPU start-up, vectors, cache 
+RELOC      PASS             func   __div0                                   arch/arm/lib/div0.c                  CPU start-up, vectors, cache 
 IDENTICAL  PASS             func   disable_interrupts                       arch/arm/lib/interrupts.c            CPU start-up, vectors, cache 
 IDENTICAL  PASS             func   Ldiv0                                    arch/arm/lib/lib1funcs.S             CPU start-up, vectors, cache 
 IDENTICAL  PASS             func   __aeabi_idiv                             arch/arm/lib/lib1funcs.S             CPU start-up, vectors, cache 
@@ -103,7 +103,7 @@ CODE       EXPECTED-DIFF    func   board_init_r                             comm
 IDENTICAL  PASS             func   jump_to_image_no_args                    common/spl/spl.c                     SPL framework 
 STRINGS    EXPECTED-DIFF    func   preloader_console_init                   common/spl/spl.c                     SPL framework   # build.sh: banner string only: "U-Boot SPL 2023.01-ctnand-<id> (<SOURCE_DATE_EPOCH>)" instead of the July build date
     string: '\nU-Boot SPL 2023.01 (Jul 06 2026 - 22:17:29 +0200)\n'
-         -> '\nU-Boot SPL 2023.01-ctnand-93ef0ca7 (Dec 10 2026 - 00:00:00 +0000)\n'
+         -> '\nU-Boot SPL 2023.01-ctnand-fe70d466 (Dec 10 2026 - 00:00:00 +0000)\n'
 IDENTICAL  PASS             func   spl_board_loader_name                    common/spl/spl.c                     SPL framework 
 IDENTICAL  PASS             func   spl_board_prepare_for_boot               common/spl/spl.c                     SPL framework 
 IDENTICAL  PASS             func   spl_check_board_image                    common/spl/spl.c                     SPL framework 
@@ -144,7 +144,7 @@ RELOC      PASS             func   i2c_init                                 driv
 IDENTICAL  PASS             func   i2c_init_bus.part                        drivers/i2c/i2c_core.c               I2C (mvtwsi) 
 IDENTICAL  PASS             func   i2c_read                                 drivers/i2c/i2c_core.c               I2C (mvtwsi) 
 IDENTICAL  PASS             func   i2c_write                                drivers/i2c/i2c_core.c               I2C (mvtwsi) 
-IDENTICAL  PASS             func   __twsi_i2c_set_bus_speed                 drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
+RELOC      PASS             func   __twsi_i2c_set_bus_speed                 drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
 RELOC      PASS             object _u_boot_list_2_i2c_2_twsi0               drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
 IDENTICAL  PASS             func   i2c_begin.constprop                      drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
 RELOC      PASS             func   twsi_get_base.isra                       drivers/i2c/mvtwsi.c                 I2C (mvtwsi) 
@@ -216,9 +216,9 @@ IDENTICAL  PASS             func   nand_change_column                       driv
 IDENTICAL  PASS             func   nand_deselect                            drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
 RELOC      PASS             func   nand_exec_cmd                            drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
 RELOC      PASS             func   nand_init                                drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
-IDENTICAL  PASS             func   nand_load_page.constprop                 drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
+RELOC      PASS             func   nand_load_page.constprop                 drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
 RELOC      PASS             func   nand_read_page.constprop                 drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
-RELOC      PASS             func   nand_spl_load_image                      drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
+CODE       EXPECTED-DIFF    func   nand_spl_load_image                      drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c)   # P14: sunxi_nand_spl.c: nand_read_buffer(), which GCC inlines here together with the format detection, keeps the seed period in a register and restores it when the re-read of an uncorrectable page fails, and does not retry with a period of 0. The register allocation of the whole function changes with it; item L1 checks that the source differs only inside nand_read_buffer(). Runs after DRAM init, on the DRAM stack
 RELOC      PASS             func   nand_wait_cmd_fifo_empty                 drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
 IDENTICAL  PASS             object random_seed                              drivers/mtd/nand/raw/sunxi_nand_spl.c NAND SPL reader (sunxi_nand_spl.c) 
 RELOC      PASS             func   axp_init                                 drivers/power/axp209.c               PMIC AXP209 

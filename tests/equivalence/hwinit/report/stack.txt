@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-proven: worst 464 B
+proven: worst 464 B, margin 2332 B
   board_init_f (8) > sunxi_board_init (32) > axp_set_aldo3 (24) > pmic_bus_clrbits (24) > pmic_bus_write (24) > i2c_write (32) > twsi_i2c_read (40) > twsi_get_base.isra.0 (8) > printf (48) > _vprintf.isra.0 (56) > putc_normal (0) > putc (0) > serial_putc (8) > eserial1_getc (8) > ns16550_getc (8) > schedule (0) > cyclic_run (32) > timer_get_us (8) > tick_to_time (16) > __div64_32 (24) > __aeabi_uidiv (0) > Ldiv0 (8) > __div0 (8) > hang (8) > puts (0) > serial_puts (8) > eserial1_puts (0) > _serial_puts (16) > _serial_putc (16)
   notes {'dynamic': [], 'indirect': [], 'recursion': ['__aeabi_uidiv', 'eserial1_getc', 'hang', 'printf', 'puts', 'schedule'], 'unknown': []}
-new: worst 464 B
+new: worst 464 B, margin 784 B
   board_init_f (8) > sunxi_board_init (32) > axp_set_aldo3 (24) > pmic_bus_clrbits (24) > pmic_bus_write (24) > i2c_write (32) > twsi_i2c_read (40) > twsi_get_base.isra.0 (8) > printf (48) > _vprintf.isra.0 (56) > putc_normal (0) > putc (0) > serial_putc (8) > eserial1_getc (8) > ns16550_getc (8) > schedule (0) > cyclic_run (32) > timer_get_us (8) > tick_to_time (16) > __div64_32 (24) > __aeabi_uidiv (0) > Ldiv0 (8) > __div0 (8) > hang (8) > puts (0) > serial_puts (8) > eserial1_puts (0) > _serial_puts (16) > _serial_putc (16)
   notes {'dynamic': [], 'indirect': [], 'recursion': ['__aeabi_uidiv', 'eserial1_getc', 'hang', 'printf', 'puts', 'schedule'], 'unknown': []}

@@ -498,10 +498,10 @@ def check_spl_code(rep, pelf, nelf):
         it.worse(v)
     from collections import Counter
     cnt = Counter(r.status for r in res)
-    it.summary = '%d symbols: %s; every difference in the P2 boot-image path' % (
+    it.summary = '%d symbols: %s; every difference in the boot-image path (P2, P14)' % (
         len(res), ', '.join('%s %d' % (k, cnt[k]) for k in ('IDENTICAL', 'RELOC', 'STRINGS', 'CODE', 'ONLY-A', 'ONLY-B') if cnt[k]))
     if any(v == UNEXP for _r, v, _w in judged):
-        it.summary = it.summary.replace('every difference in the P2 boot-image path', 'UNEXPECTED differences')
+        it.summary = it.summary.replace('every difference in the boot-image path (P2, P14)', 'UNEXPECTED differences')
     it.add('| category | symbols | IDENTICAL | RELOC | other |')
     it.add('|---|---|---|---|---|')
     for c, _pre in SPL_CATS:
@@ -570,6 +570,94 @@ def stack_check(rep, pelf, nelf, pcfg, ncfg):
     return it
 
 
+def check_proper_code(rep, pelf, nelf):
+    it = rep.item('M3', 'U-Boot proper machine code: hardware-related files (DRAM size, clocks, PMIC, pinctrl, UART...)')
+    res = elfcmp.compare(pelf, nelf)
+    hw = [r for r in res if r.src.startswith(expected.HW_PREFIXES)]
+    other = [r for r in res if not r.src.startswith(expected.HW_PREFIXES)]
+    judged = judge(hw, expected.PROPER_HW_SYMBOLS)
+    for _r, v, _w in judged:
+        it.worse(v)
+    from collections import Counter
+    c = Counter(r.status for r in hw)
+    it.summary = '%d symbols in hardware-related files: %s' % (
+        len(hw), ', '.join('%s %d' % (k, c[k]) for k in ('IDENTICAL', 'RELOC', 'STRINGS', 'CODE', 'ONLY-A', 'ONLY-B', 'SIZE') if c[k]))
+    keyfuncs = ['dram_init', 'dram_init_banksize', 'get_ram_size', 'board_init', 'board_early_init_f',
+                'misc_init_r', 'board_late_init', 'clock_get_pll6', 'clock_get_pll5p', 'clock_twi_onoff',
+                'axp_set_dcdc2', 'axp_set_dcdc3', 'axp_set_aldo2', 'axp_set_aldo3', 'axp_set_aldo4',
+                'pmic_bus_init', 'pmic_bus_read', 'pmic_bus_write', 'sunxi_get_boot_device', 'board_nand_init',
+                'sunxi_pinctrl_probe', 'sunxi_gpio_set_cfgpin', 'ns16550_serial_probe', 'NS16550_init',
+                'timer_init', 'init_sequence_f', 'init_sequence_r', 'sunxi_clk_probe', 'sunxi_nand_chip_init',
+                'sunxi_nand_probe', 'sunxi_nfc_init']
+    byname = {r.name: r for r in hw}
+    it.add('Named functions/objects (DRAM-size detection, init sequences, PMIC, clocks, NAND controller):')
+    it.add()
+    it.add(', '.join('%s %s' % (n, byname[n].status) for n in keyfuncs if n in byname))
+    it.add()
+    it.add('| directory | symbols | IDENTICAL | RELOC | other |')
+    it.add('|---|---|---|---|---|')
+    dirs = {}
+    for r in hw:
+        d = next(p for p in expected.HW_PREFIXES if r.src.startswith(p))
+        dirs.setdefault(d, []).append(r)
+    for d in expected.HW_PREFIXES:
+        if d in dirs:
+            rs = dirs[d]
+            o = ['%s %s' % (r.name, r.status) for r in rs if r.status not in OK_CODE]
+            it.add('| %s | %d | %d | %d | %s |' % (d, len(rs), sum(r.status == 'IDENTICAL' for r in rs),
+                                                  sum(r.status == 'RELOC' for r in rs), ', '.join(o) or '—'))
+    it.add()
+    for r, v, why in judged:
+        if v != PASS:
+            it.add('- %s `%s` (%s, %s): %s' % (v, r.name, r.src, r.status, why))
+    # everything else: informational
+    oc = Counter(r.status for r in other)
+    od = [r for r in other if r.status not in OK_CODE]
+    attr = []
+    for r in od:
+        origin = next((o for p, o in expected.PROPER_OTHER_ORIGINS if r.src.startswith(p)), None)
+        if origin is None and r.src == '':
+            origin = {'version_string': 'version string', 'default_environment': 'P3 environment',
+                      'env_help_text': 'ENV_IS_NOWHERE (help text)', 'nand_help_text': 'CMD_NAND_TRIMFFS/CMD_MTDPARTS (help text)'
+                      }.get(r.name, 'no line info (compiler/linker object)')
+        attr.append((r, origin or 'not attributed (not hardware init)'))
+    it.add()
+    it.add('Not hardware init (INFO only, attributed by source file): %d symbols, %s; %d differ — %s.' % (
+        len(other), ', '.join('%s %d' % (k, oc[k]) for k in ('IDENTICAL', 'RELOC', 'STRINGS', 'CODE', 'ONLY-A', 'ONLY-B', 'SIZE') if oc[k]),
+        len(od), '; '.join('%s %d' % (o, n) for o, n in Counter(o for _r, o in attr).most_common())))
+    rep.detail('proper-hw-symbols.txt', '# U-Boot proper, hardware-related files (expected.HW_PREFIXES)\n\n' +
+               symtable(judged, None))
+    rep.detail('proper-other.txt', '# U-Boot proper, other files: differences with attribution (INFO)\n\n' +
+               '\n'.join('%-8s %-40s %-40s %s' % (r.status, r.name, r.src or '-', o) for r, o in attr))
+    rep.detail('proper-diffs.txt', '\n\n'.join('### %s (%s) %s\n%s' % (r.name, r.src, r.status, r.diff or '(no listing)')
+                                               for r, v, _w in judged if r.status == 'CODE'))
+    return it
+
+
+# ---- SPL NAND loader ---------------------------------------------------------------------
+def source_diff_in(a, b, func):
+    """Compare two versions of a C file: (changed lines in b, True if every
+    change lies inside the body of func in b); (None, False) if a file or
+    the function is missing."""
+    import difflib
+    try:
+        la, lb = open(a).read().split('\n'), open(b).read().split('\n')
+    except OSError:
+        return None, False
+    start = next((i for i, l in enumerate(lb) if re.match(r'^static .*\b%s\(' % re.escape(func), l)), None)
+    if start is None:
+        return None, False
+    end = next(i for i in range(start, len(lb)) if lb[i] == '}')
+    changed, inside = 0, True
+    for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(None, la, lb, autojunk=False).get_opcodes():
+        if tag == 'equal':
+            continue
+        changed += max(j2 - j1, 1)
+        if not (start < j1 and j2 <= end):
+            inside = False
+    return changed, inside
+
+
 def func_text(elf, name):
     s = next((s for s in elf.symbols if s.name == name and s.type == elfcmp.STT_FUNC), None)
     return '\n'.join(elfcmp.listing(elf, s)) if s else None
@@ -609,16 +697,30 @@ def check_nand_loader(rep, pelf, nelf, pcfg, ncfg, spl_res, ptree, ntree, imgs):
            '(1K/512), strength and scrambler seeds from the first page it reads, once '
            '(`static struct nfc_config conf`).' % (objs['proven'], objs['new'], ', '.join(used) or 'no CONFIG_'))
     reader = [r for r in spl_res if r.src == 'drivers/mtd/nand/raw/sunxi_nand_spl.c']
-    bad = [r for r in reader if r.status not in OK_CODE]
+    # P14 changes nand_read_buffer(), which is inlined into nand_spl_load_image
+    # (as is the format detection): that symbol may differ if, and only if,
+    # the source differs nowhere else.
+    p14 = {'nand_spl_load_image': 'CODE'}
+    changed, inside = source_diff_in(os.path.join(ptree, 'drivers/mtd/nand/raw/sunxi_nand_spl.c'), src,
+                                     'nand_read_buffer')
+    bad = [r for r in reader if r.status not in OK_CODE and not (p14.get(r.name) == r.status and inside)]
     it.add('- `sunxi_nand_spl.c` machine code: %s' % ', '.join('%s %s' % (r.name, r.status) for r in reader))
-    if bad or not reader:
+    it.add('- `sunxi_nand_spl.c` source, proven vs new: %s' % (
+        'identical' if changed == 0 else
+        '%d changed lines, all inside nand_read_buffer() (P14: the seed period is restored after a failed '
+        're-read, no retry with a period of 0). nand_detect_config(), nand_detect_ecc_config(), '
+        'nand_read_page() and the tables are the same source; the compiler inlines them and '
+        'nand_read_buffer() into nand_spl_load_image, whose machine code therefore differs as a whole'
+        % changed if inside else
+        '%s changed lines, NOT confined to nand_read_buffer()' % (changed if changed is not None else 'unknown:')))
+    if bad or not reader or (changed and not inside) or changed is None:
         it.worse(UNEXP)
     chain = {r.name: r.status for r in spl_res if r.name in (
         'spl_nand_get_uboot_raw_page', 'spl_nand_legacy_read', 'spl_load_legacy_img', 'nand_get_mtd',
         'spl_get_load_buffer', 'jump_to_image_no_args', 'nand_spl_load_image', 'nand_init', 'nand_deselect',
         'board_nand_init', 'nand_pinmux_setup', 'nand_clock_setup')}
     it.add('- Load chain: %s' % ', '.join('%s %s' % kv for kv in sorted(chain.items())))
-    if any(v not in OK_CODE for v in chain.values()):
+    if any(v not in OK_CODE and not (p14.get(k) == v and inside) for k, v in chain.items()):
         it.worse(UNEXP)
     # constants in the machine code
     ta = func_text(pelf, 'spl_nand_get_uboot_raw_page') or ''
@@ -660,8 +762,8 @@ def check_nand_loader(rep, pelf, nelf, pcfg, ncfg, spl_res, ptree, ntree, imgs):
     it.add('| erased or unreadable first page | page-format detection fails: "SPL: failed to boot from all boot '
            'devices", hang | block 6 (detection runs again there) |')
     it.add('| block 6 bad as well | — | "SPL: failed to boot from all boot devices", hang (the proven end state) |')
-    it.summary = ('copy A 0x800000 (block 4) in both, same reader code; new: copy B 0xc00000 (block 6), header+data CRC per copy, '
-                  'no raw-image fallback (P2)')
+    it.summary = ('copy A 0x800000 (block 4) in both; reader source equal except nand_read_buffer() (P14); new: copy B '
+                  '0xc00000 (block 6), header+data CRC per copy, no raw-image fallback (P2)')
     # the element loader of proven spl_nand_load_image (after nand_init and
     # spl_get_load_buffer) against new spl_nand_load_copy, offsets removed
     import difflib
@@ -711,7 +813,7 @@ def check_sizes(rep, pfiles, nfiles, pcfg, ncfg):
                'identical' if hdr_same else 'DIFFERENT', ne['spl_sig'], ne['spl_ver'], ne['dt_name'], ne['length']))
     if not hdr_same:
         it.worse(UNEXP)
-    it.add('- SPL grows by %d B (P2 + CRC32: crc32 table 1 KiB, crc32_wd, header/data CRC), %d B below SPL_MAX_SIZE.' % (
+    it.add('- SPL grows by %d B (P2 + CRC32: crc32 table 1 KiB, crc32_wd, header/data CRC; P14: 72 B), %d B below SPL_MAX_SIZE.' % (
         ns - ps, as_int(ncfg['SPL_MAX_SIZE']) - ns))
     it.worse(EXP)
     it.summary = 'SPL %d -> %d B of %d B; eGON 0x%x both, checksums ok; u-boot.img %d -> %d B of %d B' % (

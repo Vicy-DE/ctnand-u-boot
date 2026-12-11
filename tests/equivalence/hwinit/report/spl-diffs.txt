@@ -376,3 +376,519 @@ first difference: size 136 -> 88 bytes, 55 -> 33 instructions/words
 ++0050 2 pop {r3, r4, r5, r6, r7, pc}
 ++0052 2 nop
 ++0054 4 .word str:'SPL: U-Boot copy at 0x%x bad (%d), trying 0x%x\n'
+
+### nand_spl_load_image (drivers/mtd/nand/raw/sunxi_nand_spl.c) CODE
+first difference: size 640 -> 716 bytes, 256 -> 257 instructions/words
+--- proven
++++ new
+@@ -1,256 +1,257 @@
+ +0000 4 stmdb sp!, {r0, r1, r2, r3, r4, r5, r6, r7, r8, sl, fp, lr}
+-+0004 2 ldr r4, [pc, #620] ; <.+0x274>
+-+0006 2 mov r5, r0
+-+0008 2 ldrb r3, [r4, #21]
+-+000a 2 mov r6, r2
+-+000c 2 str r1, [sp, #4]
+-+000e 2 cmp r3, #0
+-+0010 4 bne.w <.+0x24a>
+-+0014 2 movs r3, #5
+-+0016 4 ldr.w r8, [pc, #608] ; <.+0x278>
+-+001a 2 cmp r3, #3
+-+001c 2 str r3, [r4, #12]
+-+001e 2 bgt.n <.+0x26>
+-+0020 4 mvn.w r0, #21
+-+0024 2 b.n <.+0x4e>
+-+0026 2 cmp r3, #4
+-+0028 2 ite ne
+-+002a 4 movne.w fp, #16384
+-+002e 4 moveq.w fp, #2048
+-+0032 4 mov.w r3, #2048
+-+0036 2 cmp fp, r3
+-+0038 2 str r3, [r4, #0]
+-+003a 2 bge.n <.+0x42>
+-+003c 2 ldr r3, [r4, #12]
+-+003e 2 subs r3, #1
+-+0040 2 b.n <.+0x1a>
+-+0042 2 mov r0, r5
+-+0044 4 bl <nand_load_page.constprop>
+-+0048 2 cbz r0, <.+0x54>
+-+004a 4 mov.w r0, #4294967295
+-+004e 2 add sp, #16
+-+0050 4 ldmia.w sp!, {r4, r5, r6, r7, r8, sl, fp, pc}
+-+0054 2 ldr r1, [r4, #0]
+-+0056 2 mov r0, r5
+-+0058 4 cmp.w r1, #4096
+-+005c 2 ite le
+-+005e 4 movle.w r3, #512
+-+0062 4 movgt.w r3, #1024
+-+0066 2 str r3, [sp, #0]
+-+0068 4 blx <__aeabi_uidiv>
+-+006c 4 mov.w r1, #1024
+-+0070 2 mov sl, r0
+-+0072 2 ldr r3, [sp, #0]
+-+0074 2 str r1, [r4, #8]
+-+0076 2 cmp r3, r1
+-+0078 2 ble.n <.+0x80>
+-+007a 2 ldr r3, [r4, #0]
+-+007c 2 lsls r3, r3, #1
+-+007e 2 b.n <.+0x36>
+-+0080 2 ldr r0, [r4, #0]
+-+0082 4 cmp.w r0, #8192
+-+0086 2 beq.n <.+0x140>
+-+0088 2 bgt.n <.+0x9c>
+-+008a 4 cmp.w r0, #2048
+-+008e 2 beq.n <.+0x146>
+-+0090 4 cmp.w r0, #4096
+-+0094 2 beq.n <.+0x14a>
+-+0096 4 mvn.w r7, #21
+-+009a 2 b.n <.+0xc8>
+-+009c 4 cmp.w r0, #16384
+-+00a0 2 bne.n <.+0x96>
+-+00a2 4 mov.w r7, #1664
+-+00a6 4 blx <__aeabi_idiv>
+-+00aa 2 mov r1, r0
+-+00ac 2 mov r0, r7
+-+00ae 2 movs r7, #0
+-+00b0 4 blx <__aeabi_idiv>
+-+00b4 2 ldr r3, [pc, #452] ; <.+0x27c>
+-+00b6 2 ldr r2, [r3, #0]
+-+00b8 2 cmp r0, r2
+-+00ba 2 blt.n <.+0x150>
+-+00bc 2 adds r7, #1
+-+00be 2 cmp r7, #9
+-+00c0 4 add.w r3, r3, #4
+-+00c4 2 bne.n <.+0xb6>
+-+00c6 2 subs r7, #1
+-+00c8 4 bl <nand_wait_cmd_fifo_empty>
+-+00cc 4 ldr.w r1, [r8]
+-+00d0 4 dmb sy
+-+00d4 2 ldr r3, [r4, #0]
+-+00d6 4 bic.w r1, r1, #3840
+-+00da 2 cbz r3, <.+0x112>
+-+00dc 4 cmp.w r3, #65536
+-+00e0 2 itet cc
+-+00e2 2 movcc r2, #16
+-+00e4 2 movcs r2, #32
+-+00e6 2 lslcc r3, r3, #16
+-+00e8 4 cmp.w r3, #16777216
+-+00ec 2 itt cc
+-+00ee 2 lslcc r3, r3, #8
+-+00f0 2 subcc r2, #8
+-+00f2 4 cmp.w r3, #268435456
+-+00f6 2 itt cc
+-+00f8 2 lslcc r3, r3, #4
+-+00fa 2 subcc r2, #4
+-+00fc 4 cmp.w r3, #1073741824
+-+0100 2 ittee cs
+-+0102 2 movcs r0, r3
+-+0104 2 movcs r3, r2
+-+0106 2 lslcc r0, r3, #2
+-+0108 2 subcc r3, r2, #2
+-+010a 2 cmp r0, #0
+-+010c 2 it ge
+-+010e 4 addge.w r3, r3, #4294967295
+-+0112 2 subs r3, #11
+-+0114 4 orr.w r3, r1, r3, lsl #8
+-+0118 4 dmb sy
+-+011c 4 str.w r3, [r8]
+-+0120 2 ldr r3, [r4, #8]
+-+0122 4 dmb sy
+-+0126 4 str.w r3, [r8, #32]
+-+012a 2 ldr r3, [r4, #0]
+-+012c 4 dmb sy
+-+0130 4 str.w r3, [r8, #160]
+-+0134 2 cmp r7, #0
+-+0136 2 str r7, [r4, #4]
+-+0138 2 bge.n <.+0x156>
+-+013a 2 ldr r1, [r4, #8]
+-+013c 2 asrs r1, r1, #1
+-+013e 2 b.n <.+0x72>
+-+0140 4 mov.w r7, #640
+-+0144 2 b.n <.+0xa6>
+-+0146 2 movs r7, #64
+-+0148 2 b.n <.+0xa6>
+-+014a 4 mov.w r7, #256
+-+014e 2 b.n <.+0xa6>
+-+0150 2 cmp r7, #0
+-+0152 2 bne.n <.+0xc6>
+-+0154 2 b.n <.+0x96>
+-+0156 2 movs r0, #0
+-+0158 2 strb r0, [r4, #20]
+-+015a 4 bl <nand_change_column>
+-+015e 2 cmp r0, #0
+-+0160 2 bne.n <.+0x7a>
+-+0162 2 mov r1, r6
+-+0164 2 mov r0, r5
+-+0166 2 ldr r2, [r4, #8]
+-+0168 4 bl <nand_read_page.constprop>
+-+016c 2 cmp r0, #0
+-+016e 2 beq.n <.+0x246>
+-+0170 2 cmp r0, #1
+-+0172 2 beq.n <.+0x7a>
+-+0174 4 mov.w r3, #1
+-+0178 2 strb r3, [r4, #20]
+-+017a 2 movs r3, #128
+-+017c 2 str r3, [r4, #16]
+-+017e 2 movs r0, #0
+-+0180 4 bl <nand_change_column>
+-+0184 2 cmp r0, #0
+-+0186 4 bne.w <.+0x7a>
+-+018a 2 str r0, [sp, #8]
+-+018c 2 mov r1, r6
+-+018e 2 mov r0, r5
+-+0190 2 ldr r2, [r4, #8]
+-+0192 4 bl <nand_read_page.constprop>
+-+0196 2 cmp r0, #0
+-+0198 2 beq.n <.+0x246>
+-+019a 2 ldr r7, [r4, #16]
+-+019c 2 ldr r3, [sp, #8]
+-+019e 2 cmp r7, #15
+-+01a0 2 bgt.n <.+0x1a8>
+-+01a2 2 cbz r3, <.+0x1ce>
+-+01a4 2 str r7, [r4, #16]
+-+01a6 2 b.n <.+0x1ce>
+-+01a8 2 mov r1, r7
+-+01aa 2 mov r0, sl
+-+01ac 4 blx <__aeabi_idivmod>
+-+01b0 2 movs r3, #1
+-+01b2 2 asrs r7, r7, #1
+-+01b4 2 str r1, [sp, #12]
+-+01b6 2 mov r0, sl
+-+01b8 2 mov r1, r7
+-+01ba 2 str r3, [sp, #8]
+-+01bc 4 blx <__aeabi_idivmod>
+-+01c0 2 ldr r2, [sp, #12]
+-+01c2 2 movs r3, #1
+-+01c4 2 cmp r2, r1
+-+01c6 2 beq.n <.+0x19e>
+-+01c8 2 cmp r7, #15
+-+01ca 2 str r7, [r4, #16]
+-+01cc 2 bgt.n <.+0x17e>
+-+01ce 2 ldr r7, [r4, #4]
+-+01d0 2 subs r7, #1
+-+01d2 2 b.n <.+0x134>
+-+01d4 2 mov r0, r5
+-+01d6 4 bl <nand_load_page.constprop>
+-+01da 2 mov fp, r0
+-+01dc 2 cmp r0, #0
+-+01de 4 bne.w <.+0x4a>
+-+01e2 2 mov r1, r6
+-+01e4 2 mov r0, r5
+-+01e6 2 ldr r2, [r4, #0]
+-+01e8 4 bl <nand_read_page.constprop>
+-+01ec 2 cmp r0, fp
+-+01ee 2 bge.n <.+0x22e>
+-+01f0 2 ldrb r3, [r4, #20]
+-+01f2 2 cbz r3, <.+0x220>
+-+01f4 2 mov r0, sl
+-+01f6 2 ldr r1, [r4, #16]
+-+01f8 4 blx <__aeabi_idivmod>
+-+01fc 2 cmp r1, r8
+-+01fe 2 bge.n <.+0x206>
+-+0200 4 mvn.w r0, #4
+-+0204 2 b.n <.+0x4e>
+-+0206 2 mov r0, fp
+-+0208 2 str r1, [r4, #16]
+-+020a 4 bl <nand_change_column>
+-+020e 2 cmp r0, #0
+-+0210 2 bne.n <.+0x200>
+++0004 4 ldr.w sl, [pc, #696] ; <.+0x2c0>
+++0008 2 mov r6, r2
+++000a 4 ldrb.w r2, [sl, #21]
+++000e 2 mov r5, r0
+++0010 2 str r1, [sp, #8]
+++0012 2 cmp r2, #0
+++0014 4 bne.w <.+0x292>
+++0018 2 movs r2, #5
+++001a 2 ldr r4, [pc, #680] ; <.+0x2c4>
+++001c 2 cmp r2, #3
+++001e 4 str.w r2, [sl, #12]
+++0022 2 bgt.n <.+0x2a>
+++0024 4 mvn.w r0, #21
+++0028 2 b.n <.+0x5a>
+++002a 2 cmp r2, #4
+++002c 2 ite ne
+++002e 4 movne.w r3, #16384
+++0032 4 moveq.w r3, #2048
+++0036 4 mov.w r2, #2048
+++003a 2 str r3, [sp, #0]
+++003c 2 ldr r3, [sp, #0]
+++003e 4 str.w r2, [sl]
+++0042 2 cmp r3, r2
+++0044 2 bge.n <.+0x4e>
+++0046 4 ldr.w r2, [sl, #12]
+++004a 2 subs r2, #1
+++004c 2 b.n <.+0x1c>
+++004e 2 mov r0, r5
+++0050 4 bl <nand_load_page.constprop>
+++0054 2 cbz r0, <.+0x60>
+++0056 4 mov.w r0, #4294967295
+++005a 2 add sp, #16
+++005c 4 ldmia.w sp!, {r4, r5, r6, r7, r8, sl, fp, pc}
+++0060 4 ldr.w r1, [sl]
+++0064 2 mov r0, r5
+++0066 4 cmp.w r1, #4096
+++006a 2 ite le
+++006c 4 movle.w r3, #512
+++0070 4 movgt.w r3, #1024
+++0074 2 str r3, [sp, #4]
+++0076 4 blx <__aeabi_uidiv>
+++007a 4 mov.w r1, #1024
+++007e 2 mov r8, r0
+++0080 2 ldr r3, [sp, #4]
+++0082 4 str.w r1, [sl, #8]
+++0086 2 cmp r3, r1
+++0088 2 ble.n <.+0x92>
+++008a 4 ldr.w r2, [sl]
+++008e 2 lsls r2, r2, #1
+++0090 2 b.n <.+0x3c>
+++0092 4 ldr.w r0, [sl]
+++0096 4 cmp.w r0, #8192
+++009a 2 beq.n <.+0x15c>
+++009c 2 bgt.n <.+0xb0>
+++009e 4 cmp.w r0, #2048
+++00a2 2 beq.n <.+0x162>
+++00a4 4 cmp.w r0, #4096
+++00a8 2 beq.n <.+0x166>
+++00aa 4 mvn.w r7, #21
+++00ae 2 b.n <.+0xdc>
+++00b0 4 cmp.w r0, #16384
+++00b4 2 bne.n <.+0xaa>
+++00b6 4 mov.w r7, #1664
+++00ba 4 blx <__aeabi_idiv>
+++00be 2 mov r1, r0
+++00c0 2 mov r0, r7
+++00c2 2 movs r7, #0
+++00c4 4 blx <__aeabi_idiv>
+++00c8 2 ldr r2, [pc, #508] ; <.+0x2c8>
+++00ca 2 ldr r1, [r2, #0]
+++00cc 2 cmp r0, r1
+++00ce 2 blt.n <.+0x16c>
+++00d0 2 adds r7, #1
+++00d2 2 cmp r7, #9
+++00d4 4 add.w r2, r2, #4
+++00d8 2 bne.n <.+0xca>
+++00da 2 subs r7, #1
+++00dc 4 bl <nand_wait_cmd_fifo_empty>
+++00e0 2 ldr r0, [r4, #0]
+++00e2 4 dmb sy
+++00e6 4 ldr.w r2, [sl]
+++00ea 4 bic.w r0, r0, #3840
+++00ee 2 cbz r2, <.+0x12a>
+++00f0 4 cmp.w r2, #65536
+++00f4 2 itet cc
+++00f6 2 movcc r1, #16
+++00f8 2 movcs r1, #32
+++00fa 2 lslcc r2, r2, #16
+++00fc 4 cmp.w r2, #16777216
+++0100 2 itt cc
+++0102 2 lslcc r2, r2, #8
+++0104 2 subcc r1, #8
+++0106 4 cmp.w r2, #268435456
+++010a 2 itt cc
+++010c 2 lslcc r2, r2, #4
+++010e 2 subcc r1, #4
+++0110 4 cmp.w r2, #1073741824
+++0114 2 ittee cs
+++0116 2 movcs ip, r2
+++0118 2 movcs r2, r1
+++011a 4 movcc.w ip, r2, lsl #2
+++011e 2 subcc r2, r1, #2
+++0120 4 cmp.w ip, #0
+++0124 2 it ge
+++0126 4 addge.w r2, r2, #4294967295
+++012a 2 subs r2, #11
+++012c 4 orr.w r2, r0, r2, lsl #8
+++0130 4 dmb sy
+++0134 2 str r2, [r4, #0]
+++0136 4 ldr.w r2, [sl, #8]
+++013a 4 dmb sy
+++013e 2 str r2, [r4, #32]
+++0140 4 ldr.w r2, [sl]
+++0144 4 dmb sy
+++0148 4 str.w r2, [r4, #160]
+++014c 2 cmp r7, #0
+++014e 4 str.w r7, [sl, #4]
+++0152 2 bge.n <.+0x172>
+++0154 4 ldr.w r1, [sl, #8]
+++0158 2 asrs r1, r1, #1
+++015a 2 b.n <.+0x80>
+++015c 4 mov.w r7, #640
+++0160 2 b.n <.+0xba>
+++0162 2 movs r7, #64
+++0164 2 b.n <.+0xba>
+++0166 4 mov.w r7, #256
+++016a 2 b.n <.+0xba>
+++016c 2 cmp r7, #0
+++016e 2 bne.n <.+0xda>
+++0170 2 b.n <.+0xaa>
+++0172 2 movs r0, #0
+++0174 4 strb.w r0, [sl, #20]
+++0178 4 bl <nand_change_column>
+++017c 2 cmp r0, #0
+++017e 2 bne.n <.+0x8a>
+++0180 2 mov r1, r6
+++0182 2 mov r0, r5
+++0184 4 ldr.w r2, [sl, #8]
+++0188 4 bl <nand_read_page.constprop>
+++018c 2 cmp r0, #0
+++018e 2 beq.n <.+0x28c>
+++0190 2 cmp r0, #1
+++0192 4 beq.w <.+0x8a>
+++0196 4 mov.w r3, #1
+++019a 2 movs r2, #128
+++019c 4 strb.w r3, [sl, #20]
+++01a0 4 str.w r2, [sl, #16]
+++01a4 2 movs r0, #0
+++01a6 4 bl <nand_change_column>
+++01aa 2 mov fp, r0
+++01ac 2 cmp r0, #0
+++01ae 4 bne.w <.+0x8a>
+++01b2 2 mov r1, r6
+++01b4 2 mov r0, r5
+++01b6 4 ldr.w r2, [sl, #8]
+++01ba 4 bl <nand_read_page.constprop>
+++01be 2 cmp r0, #0
+++01c0 2 beq.n <.+0x28c>
+++01c2 4 ldr.w r7, [sl, #16]
+++01c6 2 cmp r7, #15
+++01c8 2 bgt.n <.+0x1d6>
+++01ca 4 cmp.w fp, #0
+++01ce 2 beq.n <.+0x1fc>
+++01d0 4 str.w r7, [sl, #16]
+++01d4 2 b.n <.+0x1fc>
+++01d6 2 mov r1, r7
+++01d8 2 mov r0, r8
+++01da 4 blx <__aeabi_idivmod>
+++01de 2 asrs r7, r7, #1
+++01e0 2 str r1, [sp, #12]
+++01e2 2 mov r0, r8
+++01e4 2 mov r1, r7
+++01e6 4 blx <__aeabi_idivmod>
+++01ea 2 ldr r2, [sp, #12]
+++01ec 4 mov.w fp, #1
+++01f0 2 cmp r2, r1
+++01f2 2 beq.n <.+0x1c6>
+++01f4 2 cmp r7, #15
+++01f6 4 str.w r7, [sl, #16]
+++01fa 2 bgt.n <.+0x1a4>
+++01fc 4 ldr.w r7, [sl, #4]
+++0200 2 subs r7, #1
+++0202 2 b.n <.+0x14c>
+++0204 2 mov r0, r5
+++0206 4 bl <nand_load_page.constprop>
+++020a 2 mov fp, r0
+++020c 2 cmp r0, #0
+++020e 4 bne.w <.+0x56>
+ +0212 2 mov r1, r6
+ +0214 2 mov r0, r5
+-+0216 2 ldr r2, [r4, #0]
+-+0218 4 bl <nand_read_page.constprop>
+-+021c 2 cmp r0, #0
+-+021e 2 bne.n <.+0x200>
+-+0220 2 ldr r3, [r4, #0]
+-+0222 4 add.w sl, sl, #1
+-+0226 2 add r5, r3
+-+0228 2 add r6, r3
+-+022a 2 subs r7, r7, r3
+-+022c 2 b.n <.+0x26c>
+-+022e 2 beq.n <.+0x220>
+-+0230 2 ldrb r3, [r4, #20]
+-+0232 2 cmp r3, #0
+-+0234 2 beq.n <.+0x220>
+-+0236 2 movs r1, #255
+-+0238 2 mov r0, r6
+-+023a 2 ldr r2, [r4, #0]
+-+023c 4 bl <memset>
+-+0240 2 b.n <.+0x220>
+-+0242 2 mov r8, r3
+-+0244 2 b.n <.+0x26c>
+-+0246 2 movs r3, #1
+-+0248 2 strb r3, [r4, #21]
+-+024a 2 ldr r1, [r4, #0]
+-+024c 2 ldr r3, [sp, #4]
+-+024e 2 subs r7, r1, #1
+-+0250 2 add r7, r3
+-+0252 2 mov r0, r5
+-+0254 2 negs r3, r1
+-+0256 2 ands r7, r3
+-+0258 4 blx <__aeabi_uidiv>
+-+025c 2 ldrb r3, [r4, #20]
+-+025e 2 mov sl, r0
+-+0260 2 cmp r3, #0
+-+0262 2 beq.n <.+0x242>
+-+0264 2 ldr r1, [r4, #16]
+-+0266 4 blx <__aeabi_idivmod>
+-+026a 2 mov r8, r1
+-+026c 2 cmp r7, #0
+-+026e 2 bne.n <.+0x1d4>
+-+0270 2 mov r0, r7
+-+0272 2 b.n <.+0x4e>
+-+0274 4 .word sym:'conf.0'
+-+0278 4 .word 0x01c03000
+-+027c 4 .word sym:'ecc_bytes'
+++0216 4 ldr.w r2, [sl]
+++021a 4 bl <nand_read_page.constprop>
+++021e 2 cmp r0, fp
+++0220 2 bge.n <.+0x274>
+++0222 4 ldrb.w r2, [sl, #20]
+++0226 2 cbz r2, <.+0x264>
+++0228 4 ldr.w r3, [sl, #16]
+++022c 2 mov r0, r8
+++022e 2 mov r1, r3
+++0230 2 str r3, [sp, #0]
+++0232 4 blx <__aeabi_idivmod>
+++0236 2 cmp r1, r7
+++0238 2 blt.n <.+0x24e>
+++023a 2 cbz r1, <.+0x24e>
+++023c 2 mov r0, fp
+++023e 4 str.w r1, [sl, #16]
+++0242 4 bl <nand_change_column>
+++0246 2 cbz r0, <.+0x254>
+++0248 2 ldr r3, [sp, #0]
+++024a 4 str.w r3, [sl, #16]
+++024e 4 mvn.w r0, #4
+++0252 2 b.n <.+0x5a>
+++0254 2 mov r1, r6
+++0256 2 mov r0, r5
+++0258 4 ldr.w r2, [sl]
+++025c 4 bl <nand_read_page.constprop>
+++0260 2 cmp r0, #0
+++0262 2 bne.n <.+0x248>
+++0264 4 ldr.w r2, [sl]
+++0268 4 add.w r8, r8, #1
+++026c 2 add r5, r2
+++026e 2 add r6, r2
+++0270 2 subs r4, r4, r2
+++0272 2 b.n <.+0x2b8>
+++0274 2 beq.n <.+0x264>
+++0276 4 ldrb.w r2, [sl, #20]
+++027a 2 cmp r2, #0
+++027c 2 beq.n <.+0x264>
+++027e 2 movs r1, #255
+++0280 2 mov r0, r6
+++0282 4 ldr.w r2, [sl]
+++0286 4 bl <memset>
+++028a 2 b.n <.+0x264>
+++028c 2 movs r2, #1
+++028e 4 strb.w r2, [sl, #21]
+++0292 4 ldr.w r1, [sl]
+++0296 2 ldr r3, [sp, #8]
+++0298 2 subs r4, r1, #1
+++029a 2 add r4, r3
+++029c 2 negs r2, r1
+++029e 2 mov r0, r5
+++02a0 2 ands r4, r2
+++02a2 4 blx <__aeabi_uidiv>
+++02a6 4 ldrb.w r7, [sl, #20]
+++02aa 2 mov r8, r0
+++02ac 2 cbz r7, <.+0x2b8>
+++02ae 4 ldr.w r1, [sl, #16]
+++02b2 4 blx <__aeabi_idivmod>
+++02b6 2 mov r7, r1
+++02b8 2 cmp r4, #0
+++02ba 2 bne.n <.+0x204>
+++02bc 2 mov r0, r4
+++02be 2 b.n <.+0x5a>
+++02c0 4 .word sym:'conf.0'
+++02c4 4 .word 0x01c03000
+++02c8 4 .word sym:'ecc_bytes'
