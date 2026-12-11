@@ -13,15 +13,41 @@ sys.path.insert(0, os.path.join(HERE, 'tools'))
 import extract_c  # noqa: E402
 
 REPO = os.environ.get('REPO', os.path.abspath(os.path.join(HERE, '../../..')))
-HANDOFF = os.path.abspath(os.path.join(REPO, '../..'))
-UBOOT = os.path.join(HERE, 'work', 'uboot')
-LINUX = os.environ.get('LINUX', os.path.join(HANDOFF, 'kernel/linux-6.12'))
-BSP = os.environ.get('BSP', os.path.join(HANDOFF, 'repo/drivers/sunxi-nand-v12'))
-CTNAND_OUT = os.environ.get('CTNAND_OUT', os.path.join(REPO, 'out/ctnand'))
-PROVEN_SPL = os.environ.get('PROVEN_SPL', os.path.join(
-    HANDOFF, 'scratch/uboot-split/spl-hwinit-nand-2023.bin'))
-CTNAND_DTBO = os.environ.get('CTNAND_DTBO', os.path.join(REPO, 'dl/ctnand-dt/ctnand.dtbo'))
-JULY_BOOTPAGES = os.path.join(HANDOFF, 'scratch/uboot-split/spl-hwinit-nand-2023-bootpages.img')
+DL = os.environ.get('DL') or os.path.join(REPO, 'dl')
+# generated files: the unpacked and patched U-Boot, the model libraries
+WORK = os.environ.get('FORMAT_WORK') or os.path.join(
+    os.environ.get('TEST_WORK') or os.path.join(REPO, 'tests', 'work'), 'equivalence-format')
+UBOOT = os.path.join(WORK, 'uboot')
+LINUX = os.environ.get('LINUX') or os.path.join(DL, 'linux-6.12')
+BSP = os.environ.get('BSP') or os.path.join(DL, 'sunxi-nand-v12')
+CTNAND_OUT = os.environ.get('CTNAND_OUT') or os.path.join(
+    os.environ.get('OUT') or os.path.join(REPO, 'out'), 'ctnand')
+CTNAND_DTBO = os.environ.get('CTNAND_DTBO') or os.path.join(DL, 'ctnand-dt/ctnand.dtbo')
+
+# Optional, not public: the SPL binary that booted the boards and the boot0
+# image the image builder made from it in July 2026. PROVEN_DIR is the
+# author's archive of the proven binaries (see ../README.md).
+_PROVEN_DIR = os.environ.get('PROVEN_DIR') or ''
+PROVEN_SPL = os.environ.get('PROVEN_SPL') or (
+    os.path.join(_PROVEN_DIR, 'scratch/uboot-split/spl-hwinit-nand-2023.bin') if _PROVEN_DIR else '')
+JULY_BOOTPAGES = os.environ.get('JULY_BOOTPAGES') or (
+    os.path.join(_PROVEN_DIR, 'scratch/uboot-split/spl-hwinit-nand-2023-bootpages.img') if _PROVEN_DIR else '')
+HAVE_PROVEN_SPL = bool(PROVEN_SPL) and os.path.exists(PROVEN_SPL)
+# The boot0 comparisons (D2, D3, D5, E, R5) write one SPL image with both
+# writers. Without the proven binary they use the SPL of this build; what
+# they compare, the two writers, does not depend on the payload.
+BOOT0_SPL = PROVEN_SPL if HAVE_PROVEN_SPL else os.path.join(CTNAND_OUT, 'sunxi-spl.bin')
+BOOT0_SPL_NAME = 'proven SPL' if HAVE_PROVEN_SPL else 'ctnand SPL (stand-in for the proven SPL, which is not public)'
+
+
+def _patch(pattern):
+    """A patch of the base series by the fixed part of its file name."""
+    import glob
+    hits = glob.glob(os.path.join(REPO, 'patches', '[0-9]*-' + pattern + '*.patch'))
+    if len(hits) != 1:
+        raise SystemExit('expected one patch matching %r in patches/, found %d' % (pattern, len(hits)))
+    return hits[0]
+
 
 P = {
     'spl': os.path.join(UBOOT, 'drivers/mtd/nand/raw/sunxi_nand_spl.c'),
@@ -39,9 +65,7 @@ P = {
     'bsp_ids': os.path.join(BSP, 'lib/src/scan/nand_id.c'),
     'bsp_nfc_w': os.path.join(BSP, 'lib/src/nfc/nfc_w.c'),
     'bsp_simple_w': os.path.join(BSP, 'lib/src/physic/nand_simple_w.c'),
-    'bsp_blk': os.path.join(BSP, 'nfd/nand_blk.c'),
-    'p1': os.path.join(REPO, 'patches/0001-ARM-dts-sun7i-cubietruck-enable-NAND-for-U-Boot.patch'),
-    'p4': os.path.join(REPO, 'patches/0004-mtd-rawnand-add-a-read-only-mode-for-the-on-flash-BB.patch'),
+    'p1': _patch('ARM-dts-sun7i-cubietruck-enable-NAND'),
     'build_sh': os.path.join(REPO, 'build.sh'),
     'ctnand_config': os.path.join(CTNAND_OUT, '.config'),
 }
@@ -50,11 +74,10 @@ P = {
 def rel(path):
     """Short name of a source path for evidence strings."""
     for base, name in ((UBOOT, 'u-boot-2023.01'), (LINUX, 'linux-6.12'),
-                       (BSP, 'bsp-v12'), (REPO, 'ctnand/u-boot'),
-                       (HANDOFF, '')):
+                       (BSP, 'bsp-v12'), (REPO, '')):
         if path.startswith(base + '/'):
             return (name + '/' if name else '') + path[len(base) + 1:]
-    return path
+    return os.path.basename(path)
 
 
 def read(path):

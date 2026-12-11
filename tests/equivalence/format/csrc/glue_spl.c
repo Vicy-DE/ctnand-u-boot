@@ -2,7 +2,7 @@
 /*
  * SPL boot model: U-Boot 2023.01 drivers/mtd/nand/raw/sunxi_nand_spl.c
  * (compiled unchanged, see Makefile) plus the copy selection of
- * common/spl/spl_nand.c with ctnand patch P2 (0002-spl-nand-check-the-data-
+ * common/spl/spl_nand.c with ctnand patch P2 (spl-nand-check-the-data-
  * CRC-of-each-U-Boot-copy): load the legacy image at 0x800000, check its
  * header and data CRC, on any failure load the copy at 0xC00000.
  *

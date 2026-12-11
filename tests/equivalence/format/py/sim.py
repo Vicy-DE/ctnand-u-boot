@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""ctypes front end of work/libctnandsim.so (NFC model + driver code)."""
+"""ctypes front end of libctnandsim.so (NFC model + driver code)."""
 import ctypes as C
 import os
 import random
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+import sources as S
+
 PAGE, OOB, RAW, PPB = 8192, 640, 8832, 256
 
-_lib = C.CDLL(os.environ.get('CTNAND_SIM_LIB', os.path.join(HERE, 'work', 'libctnandsim.so')))
+_lib = C.CDLL(os.environ.get('CTNAND_SIM_LIB') or os.path.join(S.WORK, 'libctnandsim.so'))
 _u8p = C.POINTER(C.c_uint8)
 
 

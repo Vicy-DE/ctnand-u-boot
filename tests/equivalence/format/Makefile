@@ -1,26 +1,32 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# On-flash page format equivalence tests (see README.md).
+# On-flash page format equivalence test: builds the NFC model with the
+# drivers' own code. Run it through ./run.sh (see README.md); this file only
+# builds.
 #
-#   make          build the model and run every comparison (= make run)
-#   make build    only build work/libctnandsim.so and the image builder
-#   make clean    remove work/
+#   make          = ./run.sh: build, then run every comparison
+#   make build    only build the model libraries and the image builder
+#   make clean    remove the work directory
 #
-# Inputs (all read-only; override on the command line):
+# Inputs (all read-only; override on the command line or in the
+# environment). Everything below DL comes from ./fetch.sh, pinned in
+# inputs.lock; out/ctnand comes from ./build.sh.
 HERE       := $(abspath .)
 REPO       ?= $(abspath ../../..)
-HANDOFF    ?= $(abspath $(REPO)/../..)
-UBOOT_TAR  ?= $(REPO)/dl/u-boot-2023.01.tar.bz2
+DL         ?= $(REPO)/dl
+OUT        ?= $(REPO)/out
+TEST_WORK  ?= $(REPO)/tests/work
+UBOOT_TAR  ?= $(DL)/u-boot-2023.01.tar.bz2
 PATCHES    ?= $(REPO)/patches
 LOCK       ?= $(REPO)/inputs.lock
-LINUX      ?= $(HANDOFF)/kernel/linux-6.12
-BSP        ?= $(HANDOFF)/repo/drivers/sunxi-nand-v12
-CTNAND_OUT ?= $(REPO)/out/ctnand
-PROVEN_SPL ?= $(HANDOFF)/scratch/uboot-split/spl-hwinit-nand-2023.bin
-CTNAND_DTBO ?= $(REPO)/dl/ctnand-dt/ctnand.dtbo
-export UBOOT_TAR PATCHES LINUX BSP CTNAND_OUT PROVEN_SPL CTNAND_DTBO REPO
+LINUX      ?= $(DL)/linux-6.12
+BSP        ?= $(DL)/sunxi-nand-v12
+CTNAND_OUT ?= $(OUT)/ctnand
+CTNAND_DTBO ?= $(DL)/ctnand-dt/ctnand.dtbo
+FORMAT_WORK ?= $(TEST_WORK)/equivalence-format
+export REPO DL LINUX BSP CTNAND_OUT CTNAND_DTBO FORMAT_WORK
 
-W   := $(HERE)/work
+W   := $(FORMAT_WORK)
 U   := $(W)/uboot
 G   := $(W)/gen
 EX  := python3 $(HERE)/tools/extract_c.py
@@ -31,22 +37,28 @@ UHOST  := -DUSE_HOSTCC -include $(U)/include/compiler.h -idirafter $(U)/include
 KSRC := $(LINUX)/drivers/mtd/nand/raw
 BSRC := $(BSP)/lib/src
 
+# the base series of the ctnand U-Boot, in the order of patches/series
+SERIES := $(addprefix $(PATCHES)/,$(shell sed 's/\#.*//' $(PATCHES)/series))
+# P14, the SPL fix that item R2 depends on (its control runs without it)
+P14    := $(filter $(PATCHES)/%-mtd-rawnand-sunxi_spl-fix-the-seed-period-after-a-re.patch,$(SERIES))
+
 .PHONY: all run build clean
 all: run
 
-run: build
-	python3 $(HERE)/py/run_tests.py
+run:
+	./run.sh
 
-build: $(W)/libctnandsim.so $(W)/libctnandsim-splfix.so $(W)/sunxi-spl-image-builder
+build: $(W)/libctnandsim.so $(W)/libctnandsim-nop14.so $(W)/sunxi-spl-image-builder
 
-# ---- pristine U-Boot 2023.01 (sha256 from inputs.lock) + P13 ----
-$(U)/.stamp: $(UBOOT_TAR) $(PATCHES)/0010-tools-sunxi-spl-image-builder-make-the-boot0-filler-.patch
+# ---- U-Boot 2023.01 (sha256 from inputs.lock) + the base series ----
+$(U)/.stamp: $(UBOOT_TAR) $(PATCHES)/series $(SERIES)
 	@want=$$(awk '$$3 == "u-boot-2023.01.tar.bz2" { print $$2 }' $(LOCK)); \
 	 have=$$(sha256sum $(UBOOT_TAR) | cut -d' ' -f1); \
 	 [ "$$want" = "$$have" ] || { echo "U-Boot tarball sha256 mismatch"; exit 1; }
+	@[ -n "$(P14)" ] || { echo "P14 (sunxi_spl seed period fix) not found in $(PATCHES)/series"; exit 1; }
 	rm -rf $(U) && mkdir -p $(U)
 	tar -xjf $(UBOOT_TAR) -C $(U) --strip-components=1
-	cd $(U) && patch -p1 -s < $(PATCHES)/0010-tools-sunxi-spl-image-builder-make-the-boot0-filler-.patch
+	set -e; for p in $(SERIES); do patch -d $(U) -p1 -s < $$p; done
 	touch $@
 
 # ---- code copied verbatim out of the drivers ----
@@ -97,19 +109,19 @@ $(G)/uboot_funcs.c: $(U)/.stamp tools/extract_c.py Makefile
 	{ $(EX) $(U)/drivers/mtd/nand/raw/nand_base.c $(UB_BASE); \
 	  $(EX) $(U)/drivers/mtd/nand/raw/sunxi_nand.c $(UB_FUNCS); } > $@
 
-$(G)/linux_defs.h: tools/extract_c.py Makefile
+$(G)/linux_defs.h: tools/extract_c.py Makefile $(KSRC)/sunxi_nand.c
 	@mkdir -p $(G)
 	{ $(EX) --defines $(KSRC)/sunxi_nand.c 'NFC_\w+'; \
 	  $(EX) --defines $(LINUX)/include/linux/mtd/rawnand.h \
 	    'NAND_CMD_\w+|NAND_BUSWIDTH_16|NAND_NEED_SCRAMBLING|NAND_NO_SUBPAGE_WRITE|NAND_SUBPAGE_READ|NAND_USES_DMA|NAND_BBM_\w+|NAND_CI_CELLTYPE_\w+'; \
 	  $(EX) --defines $(LINUX)/include/linux/mtd/nand.h 'NAND_ECC_MAXIMIZE_STRENGTH'; } > $@
 
-$(G)/linux_funcs.c: tools/extract_c.py Makefile
+$(G)/linux_funcs.c: tools/extract_c.py Makefile $(KSRC)/sunxi_nand.c $(KSRC)/nand_base.c
 	@mkdir -p $(G)
 	{ $(EX) $(KSRC)/nand_base.c $(LX_BASE); \
 	  $(EX) $(KSRC)/sunxi_nand.c $(LX_FUNCS); } > $@
 
-$(G)/bsp_funcs.c: tools/extract_c.py Makefile
+$(G)/bsp_funcs.c: tools/extract_c.py Makefile $(BSRC)/nfc/nfc_w.c
 	@mkdir -p $(G)
 	{ $(EX) $(BSRC)/physic/nand_simple_r.c NandStorageInfo random_seed; \
 	  $(EX) $(BSRC)/nfc/nfc_r.c pagesize ddr_param dumphex32 dumpreg nfc_repeat_mode_enable \
@@ -171,17 +183,16 @@ $(O)/brom.o: csrc/glue_brom.c csrc/nfcsim.h
 $(W)/libctnandsim.so: $(O)/nfcsim.o $(O)/bch.o $(O)/spl.o $(O)/uboot.o $(O)/linux.o $(O)/bsp.o $(O)/brom.o
 	$(CC) -shared -o $@ $^ -lz
 
-# the same library with the candidate SPL fix of fix/ (item R2-fix only)
-SPLFIX := fix/0001-mtd-rawnand-sunxi_nand_spl-keep-the-seed-period-after-a-read-error.patch
-$(O)/spl-fix.o: $(O)/spl.o $(U)/.stamp $(SPLFIX)
-	@mkdir -p $(O) $(W)/splfix/drivers/mtd/nand/raw
-	cp $(U)/drivers/mtd/nand/raw/sunxi_nand_spl.c $(W)/splfix/drivers/mtd/nand/raw/
-	cd $(W)/splfix && patch -p1 -s < $(HERE)/$(SPLFIX)
-	$(CC) $(CFLAGS) -Icsrc/shim_spl -c -o $(O)/sunxi_nand_spl-fix.o $(W)/splfix/drivers/mtd/nand/raw/sunxi_nand_spl.c
-	ld -r -o $@ $(O)/sunxi_nand_spl-fix.o $(O)/glue_spl.o
+# the same library with P14 taken out again (control of item R2)
+$(O)/spl-nop14.o: $(O)/spl.o $(U)/.stamp
+	@mkdir -p $(O) $(W)/nop14
+	cp $(U)/drivers/mtd/nand/raw/sunxi_nand_spl.c $(W)/nop14/sunxi_nand_spl.c
+	cd $(W)/nop14 && patch -R -s sunxi_nand_spl.c < $(P14)
+	$(CC) $(CFLAGS) -Icsrc/shim_spl -c -o $(O)/sunxi_nand_spl-nop14.o $(W)/nop14/sunxi_nand_spl.c
+	ld -r -o $@ $(O)/sunxi_nand_spl-nop14.o $(O)/glue_spl.o
 	objcopy --keep-global-symbol=spl_boot --keep-global-symbol=spl_load_raw $@
 
-$(W)/libctnandsim-splfix.so: $(O)/nfcsim.o $(O)/bch.o $(O)/spl-fix.o $(O)/uboot.o $(O)/linux.o $(O)/bsp.o $(O)/brom.o
+$(W)/libctnandsim-nop14.so: $(O)/nfcsim.o $(O)/bch.o $(O)/spl-nop14.o $(O)/uboot.o $(O)/linux.o $(O)/bsp.o $(O)/brom.o
 	$(CC) -shared -o $@ $^ -lz
 
 # the host tool exactly as tools/Makefile builds it (bch.o + the builder)

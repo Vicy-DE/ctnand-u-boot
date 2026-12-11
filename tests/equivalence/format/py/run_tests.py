@@ -5,13 +5,16 @@ On-flash page format equivalence of the proven (BSP) and the new
 (Linux sunxi_nand / U-Boot 2023.01 / image builder) Cubietruck NAND stack,
 run on the NFC model (csrc/nfcsim.c) with the drivers' own code.
 
-Classes: PASS, DIFFERENT-BUT-FUNCTIONAL, FAIL; INFO rows only report.
-Output: a line per comparison on stdout, results/summary.md (table) and
-results/details.txt (evidence).
+Classes: PASS, DIFFERENT-BUT-FUNCTIONAL, FAIL; INFO rows only report; SKIP
+rows need an input that is not there (the reason is in the row).
+Output: a line per comparison on stdout; summary.md (table) and details.txt
+(evidence) in the work directory, and with --record also in results/.
+Exit status: 1 if any row is FAIL.
 """
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 import time
@@ -23,8 +26,9 @@ import sim  # noqa: E402
 from sim import PAGE, OOB, RAW, PPB  # noqa: E402
 
 HERE = S.HERE
-RES = os.path.join(HERE, 'results')
-WORK = os.path.join(HERE, 'work')
+WORK = S.WORK
+RES = os.path.join(WORK, 'results')
+RECORD = os.path.join(HERE, 'results')
 rows = []
 details = []
 
@@ -405,7 +409,7 @@ def builder_boot0_image():
     args, line = S.builder_args()
     out = os.path.join(WORK, 'proven-spl-with-ecc.bin')
     env = dict(os.environ, SOURCE_DATE_EPOCH=S.source_date_epoch())
-    subprocess.run([os.path.join(WORK, 'sunxi-spl-image-builder')] + args + [S.PROVEN_SPL, out],
+    subprocess.run([os.path.join(WORK, 'sunxi-spl-image-builder')] + args + [S.BOOT0_SPL, out],
                    check=True, env=env)
     return open(out, 'rb').read(), args
 
@@ -438,7 +442,7 @@ def brom_model_read(block, npages):
 
 
 def test_boot0():
-    spl = open(S.PROVEN_SPL, 'rb').read()
+    spl = open(S.BOOT0_SPL, 'rb').read()
     ck, ckmsg = S.egon_checksum_ok(spl)
     bseed, bline, pseed, pline = S.boot0_seeds()
     mode, seq, sectors, wline = S.bsp_boot0_write_config()
@@ -475,11 +479,11 @@ def test_boot0():
         % (nb, nn, diffs))
     row('D2', 'boot0 raw bytes: image builder (raw MTD write) vs BSP _write_signle_page_1K', 'no (informative)',
         'DIFFERENT-BUT-FUNCTIONAL' if consumed_equal and nb == nn and rest_erased else 'FAIL', 'partly',
-        'proven SPL %d B (%s): both write pages 0-23 of each block (BSP %s, builder %s), pages '
+        '%s %d B (%s): both write pages 0-23 of each block (BSP %s, builder %s), pages '
         '24-255 erased in both. Per page bytes 0-1139 (1 KiB data, 4 user bytes ff, 112 parity) and '
         'raw OOB[0:2]=ff ff identical; differences only in the bytes the BSP leaves unprogrammed and '
         'the builder fills with a pseudo-random filler: %s' %
-        (len(spl), ckmsg, nb, nn, diffs))
+        (S.BOOT0_SPL_NAME, len(spl), ckmsg, nb, nn, diffs))
 
     rb_bsp = [brom_model_read(b, 24) for b in range(4)]
     rb_new = [brom_model_read(b, 24) for b in range(4, 8)]
@@ -498,32 +502,36 @@ def test_boot0():
     row('D3', 'BROM-format read-back (BSP boot0 reader) of both, eGON checksum', 'yes',
         'PASS' if ok else 'FAIL', 'n/a',
         'PHY_SimpleRead_1K (seed 0x4a80, NFC_SEQ, 64 bit) on all 4 copies of each writer: 24 KiB '
-        'returned == spl-hwinit-nand-2023.bin, ECC status 0, eGON.BT0 checksum valid; the BROM '
+        'returned == the %s, ECC status 0, eGON.BT0 checksum valid; the BROM '
         'consumes exactly the bytes shown identical in D2. Same for the image the new tooling '
         'writes, out/ctnand/sunxi-spl-with-ecc.bin (raw MTD write): == out/ctnand/sunxi-spl.bin, '
-        '%s, also with the BROM read set-up of R5' % ckmsg_ct)
+        '%s, also with the BROM read set-up of R5' % (S.BOOT0_SPL_NAME.split(' (')[0], ckmsg_ct))
 
     # pages the builder would leave erased: 1 KiB chunks that are all ff
     ff = {}
-    for name, b in (('proven SPL', spl), ('ctnand SPL', ct_spl)):
+    for name, b in ((('proven SPL', spl),) if S.HAVE_PROVEN_SPL else ()) + (('ctnand SPL', ct_spl),):
         ff[name] = [i for i in range(0, len(b), 1024) if b[i:i + 1024] == b'\xff' * 1024]
     row('D5', 'no all-ff 1 KiB chunk in the SPL (the builder would leave that page erased)', 'yes',
         'PASS' if not any(ff.values()) else 'FAIL', 'n/a',
         'write_page() skips chunks of only ff ("We leave empty pages at 0xff") where the BSP '
-        'programs them; chunks found: %s. Both SPLs end in 0x00 padding (mkimage sunxi_egon), so '
+        'programs them; chunks found: %s. An SPL ends in 0x00 padding (mkimage sunxi_egon), so '
         'all 24 pages are written. The claim that the builder leaves the last page erased does '
         'not hold for these images' % ff)
 
-    if os.path.exists(S.JULY_BOOTPAGES):
+    d4 = 'July builder output (pre-P13, /dev/urandom filler) vs today (P13 filler)'
+    if S.HAVE_PROVEN_SPL and S.JULY_BOOTPAGES and os.path.exists(S.JULY_BOOTPAGES):
         july = open(S.JULY_BOOTPAGES, 'rb').read()
         eq = len(july) == len(img) and all(
             july[p * RAW:p * RAW + 1140] == img[p * RAW:p * RAW + 1140] and
             july[p * RAW + PAGE:p * RAW + PAGE + 2] == img[p * RAW + PAGE:p * RAW + PAGE + 2]
             for p in range(len(img) // RAW))
-        row('D4', 'July builder output (pre-P13, /dev/urandom filler) vs today (P13 filler)', 'no (informative)',
-            'PASS' if eq else 'FAIL', 'n/a',
-            'scratch/uboot-split/spl-hwinit-nand-2023-bootpages.img: bytes 0-1139 and BBM of all %d '
-            'pages identical; only the filler differs' % (len(img) // RAW))
+        row('D4', d4, 'no (informative)', 'PASS' if eq else 'FAIL', 'n/a',
+            '%s: bytes 0-1139 and BBM of all %d pages identical; only the filler differs'
+            % (os.path.basename(S.JULY_BOOTPAGES), len(img) // RAW))
+    else:
+        row('D4', d4, 'no (informative)', 'SKIP', 'n/a',
+            'needs the proven SPL and the boot0 image made from it in July 2026, which are not '
+            'public (PROVEN_DIR, or PROVEN_SPL and JULY_BOOTPAGES)')
 
 
 # ====================================================================== E
@@ -537,7 +545,7 @@ def test_bbm():
     lx, ub, bs = init_all()
     out = []
     image = uboot_img()
-    spl = open(S.PROVEN_SPL, 'rb').read()
+    spl = open(S.BOOT0_SPL, 'rb').read()
 
     def verdict(blk, writer):
         u = sim.uboot_block_bad(blk)
@@ -648,27 +656,35 @@ def test_robustness():
     failed = [k for k, r, m, l in out if not (r == 1 and m)]
     for k, r, m, l in out:
         log('  SPL, 48 bitflips in step 3 of copy A page %d: copy %d match %s; %s' % (k, r, m, l))
-    row('R2', 'SPL: uncorrectable step in copy A must fall back to copy B (P2)', 'yes',
-        'PASS' if ok else 'FAIL', 'n/a',
-        'page of copy A with 48 flips (k = page index): %s. %s' % (
-            ', '.join('k=%d: %s' % (k, 'copy B ok' if r == 1 and m else
-                      ('crash' if r == -101 else 'no copy')) for k, r, m, l in out),
-            '' if ok else 'Cause in sunxi_nand_spl.c nand_read_buffer(): after a failing page of copy A '
-            'it sets conf->nseeds = page %% nseeds and keeps it (static conf), so copy B is read with a '
-            'wrong seed period; when page %% nseeds is 0 the period becomes 0 and "page %% conf->nseeds" '
-            'divides by zero (SIGFPE here; on the A20 SPL, built -march=armv7-a with the private libgcc, '
-            '__aeabi_idivmod -> __div0() -> hang()). Copy B is never booted for k=%s' % failed))
 
-    env = dict(os.environ, CTNAND_SIM_LIB=os.path.join(WORK, 'libctnandsim-splfix.so'))
+    def outcome(k, r, m):
+        return 'k=%d: %s' % (k, 'copy B' if r == 1 and m else ('crash' if r == -101 else 'no copy'))
+
+    row('R2', 'SPL: uncorrectable step in copy A must fall back to copy B (P2, P14)', 'yes',
+        'PASS' if ok else 'FAIL', 'n/a',
+        '48 flips in one ECC step of page k of copy A: %s. %s' % (
+            ', '.join(outcome(k, r, m) for k, r, m, l in out),
+            'sunxi_nand_spl.c with P14: nand_read_buffer() restores the seed period after the '
+            'failed re-read and never uses a period of 0' if ok else
+            'Copy B is not booted for k=%s' % failed))
+
+    # control: the same scenarios without P14 must show the bug, or R2 proves nothing
+    env = dict(os.environ, CTNAND_SIM_LIB=os.path.join(WORK, 'libctnandsim-nop14.so'))
     js = subprocess.run([sys.executable, os.path.abspath(__file__), '--r2-json'], env=env,
                         capture_output=True, text=True, check=True).stdout
-    fx = json.loads(js)
-    okf = all(r == 1 and m for k, r, m, l in fx)
-    for k, r, m, l in fx:
-        log('  with fix/: SPL, copy A page %d: copy %d match %s; %s' % (k, r, m, l))
-    row('R2-fix', 'same scenarios with the candidate fix in fix/ (not a ctnand patch)', 'n/a',
-        'INFO', 'n/a', '%s: %s' % ('copy B boots in every case' if okf else 'still failing',
-                                   ', '.join('k=%d: copy %s' % (k, 'B' if r == 1 else r) for k, r, m, l in fx)))
+    ctl = json.loads(js)
+    seen = [outcome(k, r, m) for k, r, m, l in ctl]
+    for k, r, m, l in ctl:
+        log('  without P14: SPL, copy A page %d: copy %d match %s; %s' % (k, r, m, l))
+    bug = all(not (r == 1 and m) for k, r, m, l in ctl) and any(r == -101 for k, r, m, l in ctl)
+    row('R2-ctl', 'control: the same scenarios without P14 (pristine sunxi_nand_spl.c)', 'n/a',
+        'INFO' if bug else 'FAIL', 'n/a',
+        '%s: %s. Cause: after a failing page nand_read_buffer() sets conf->nseeds = page %% nseeds '
+        'and keeps it in the static configuration, so copy B is read with a wrong seed period; '
+        'when page %% nseeds is 0 the period becomes 0 and "page %% conf->nseeds" divides by zero '
+        '(SIGFPE here; in the A20 SPL, built with the private libgcc, __aeabi_idivmod -> __div0() '
+        '-> hang())' % ('the bug shows, so R2 can detect it' if bug else
+                       'the bug does NOT show: R2 is not a valid test', ', '.join(seen)))
 
     # U-Boot: t and t+1.. on Linux pages, silent miscorrection count
     init_all()
@@ -725,7 +741,7 @@ def test_robustness():
     # boot0 at the BROM's ECC (64 bit)
     init_all()
     builder_raw_boot0([0])
-    spl = open(S.PROVEN_SPL, 'rb').read()
+    spl = open(S.BOOT0_SPL, 'rb').read()
     res_b = {}
     for nfl in (0, 64, 65, 72):
         okc = det = silent = 0
@@ -771,24 +787,32 @@ def main():
     for f in (test_model, test_normal_format, test_spl, test_uboot, test_boot0, test_bbm,
               test_spl_bad_copy_a, test_robustness):
         f()
-    nfail = sum(1 for r in rows if r[3] == 'FAIL')
+    count = dict((c, sum(1 for r in rows if r[3] == c))
+                 for c in ('PASS', 'DIFFERENT-BUT-FUNCTIONAL', 'FAIL', 'INFO', 'SKIP'))
+    total = '%d rows: %s' % (len(rows), ', '.join('%d %s' % (n, c) for c, n in count.items() if n or c == 'FAIL'))
     with open(os.path.join(RES, 'summary.md'), 'w') as f:
-        f.write('<!-- generated by py/run_tests.py; do not edit -->\n\n')
+        f.write('<!-- SPDX-License-Identifier: GPL-2.0-or-later -->\n'
+                '<!-- generated by py/run_tests.py; do not edit -->\n\n')
+        f.write('boot0 payload of D2, D3, D5, E and R5: %s.\n\n' % S.BOOT0_SPL_NAME)
         f.write('| ID | Item | Must match? | Result | BSP byte-equal | Evidence |\n|---|---|---|---|---|---|\n')
         for r in rows:
             f.write('| %s |\n' % ' | '.join(x.replace('|', '/') for x in r))
-        f.write('\n%d rows, %d FAIL; run time %.0f s\n' % (len(rows), nfail, time.time() - t0))
+        f.write('\n%s\n' % total)
     with open(os.path.join(RES, 'details.txt'), 'w') as f:
-        f.write('\n'.join(details) + '\n')
-    print('\n%d rows: %d PASS, %d DIFFERENT-BUT-FUNCTIONAL, %d FAIL, %d INFO (%.0f s)' % (
-        len(rows), sum(r[3] == 'PASS' for r in rows),
-        sum(r[3] == 'DIFFERENT-BUT-FUNCTIONAL' for r in rows), nfail,
-        sum(r[3] == 'INFO' for r in rows), time.time() - t0))
-    return 1 if nfail else 0
+        f.write('# SPDX-License-Identifier: GPL-2.0-or-later\n' + '\n'.join(details) + '\n')
+    print('\n%s (%.0f s); table: %s' % (total, time.time() - t0, os.path.join(RES, 'summary.md')))
+    if '--record' in sys.argv[1:]:
+        os.makedirs(RECORD, exist_ok=True)
+        for name in ('summary.md', 'details.txt'):
+            shutil.copy(os.path.join(RES, name), os.path.join(RECORD, name))
+        print('recorded in %s' % RECORD)
+    return 1 if count['FAIL'] else 0
 
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['--r2-json']:
         print(json.dumps(r2_scenarios(random.Random(0x5EED))))
         sys.exit(0)
+    if [a for a in sys.argv[1:] if a != '--record']:
+        sys.exit('usage: run_tests.py [--record]   (run through ../run.sh)')
     sys.exit(main())
