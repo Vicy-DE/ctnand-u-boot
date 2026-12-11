@@ -19,25 +19,32 @@ Builds every variant, then runs every off-hardware test:
   warnings      no compiler warning that the unpatched tree does not have
   sandbox       boot-flow scenarios in the U-Boot sandbox on an emulated NAND
   linux-ubifs   a root UBIFS written by Linux in QEMU, read by U-Boot; needs
-                qemu-system-arm and the ctnand QEMU rig ($QEMU_RIG), skipped
-                without them
+                qemu-system-arm and the ctnand QEMU rig ("make rig", or
+                $QEMU_RIG), skipped without them
+  equiv-format  on-flash page format: the drivers' own code on a model of
+                the NAND controller (tests/equivalence/format)
+  equiv-hwinit  hardware init of the SPL and U-Boot against the proven
+                U-Boot (tests/equivalence/hwinit; builds four more trees)
 
-  --no-build    test the existing out/ (the reproducibility test still builds)
-  --no-qemu     skip linux-ubifs
-  --strict      a skipped test counts as a failure
+  --no-build        test the existing out/ (the reproducibility test still builds)
+  --no-qemu         skip linux-ubifs
+  --no-equivalence  skip equiv-format and equiv-hwinit
+  --strict          a skipped test counts as a failure
 
 Needs the inputs of ./fetch.sh. Exit status 0 only if no test failed.
-Environment: OUT, DL, TEST_WORK, QEMU_RIG and the variables of build.sh.
+Environment: OUT, DL, TEST_WORK, QEMU_RIG, PROVEN_DIR (see
+tests/equivalence/README.md) and the variables of build.sh.
 EOT
 }
 
 UB=$(cd "$(dirname "$0")/.." && pwd)
 cd "$UB" || exit 1
-BUILD=1 QEMU=1 STRICT=0
+BUILD=1 QEMU=1 EQUIV=1 STRICT=0
 for a; do
 	case $a in
 	--no-build) BUILD=0 ;;
 	--no-qemu) QEMU=0 ;;
+	--no-equivalence) EQUIV=0 ;;
 	--strict) STRICT=1 ;;
 	-h|--help) usage; exit 0 ;;
 	*) usage >&2; exit 2 ;;
@@ -92,6 +99,14 @@ if [ "$QEMU" = 1 ]; then
 else
 	summary+=("SKIP  linux-ubifs   (--no-qemu)")
 	skipped=$((skipped + 1))
+	[ "$STRICT" = 0 ] || rc=1
+fi
+if [ "$EQUIV" = 1 ]; then
+	step equiv-format tests/equivalence/format/run.sh
+	step equiv-hwinit tests/equivalence/hwinit/run.sh
+else
+	summary+=("SKIP  equiv-format  (--no-equivalence)" "SKIP  equiv-hwinit  (--no-equivalence)")
+	skipped=$((skipped + 2))
 	[ "$STRICT" = 0 ] || rc=1
 fi
 

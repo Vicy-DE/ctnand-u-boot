@@ -5,6 +5,7 @@
 # builds.
 #
 #   make          = ./run.sh: build, then run every comparison
+#   make record   = ./run.sh --record: and keep the results in results/
 #   make build    only build the model libraries and the image builder
 #   make clean    remove the work directory
 #
@@ -42,11 +43,14 @@ SERIES := $(addprefix $(PATCHES)/,$(shell sed 's/\#.*//' $(PATCHES)/series))
 # P14, the SPL fix that item R2 depends on (its control runs without it)
 P14    := $(filter $(PATCHES)/%-mtd-rawnand-sunxi_spl-fix-the-seed-period-after-a-re.patch,$(SERIES))
 
-.PHONY: all run build clean
+.PHONY: all run record build clean
 all: run
 
 run:
 	./run.sh
+
+record:
+	./run.sh --record
 
 build: $(W)/libctnandsim.so $(W)/libctnandsim-nop14.so $(W)/sunxi-spl-image-builder
 

@@ -31,8 +31,14 @@ MKFS_UBIFS = _dl("MKFS_UBIFS", "bin", "mkfs.ubifs")
 UBINIZE = _dl("UBINIZE", "bin", "ubinize")
 MKIMAGE = os.environ.get("MKIMAGE") or os.path.join(OUT, "sandbox", "mkimage")
 # Linux side of tests/linux-ubifs: a directory with vmlinuz and initrd.img of
-# the ctnand QEMU rig (Debian armmp kernel, simmlc and mlcguard modules)
-QEMU_RIG = os.environ.get("QEMU_RIG") or os.path.join(os.path.dirname(UB), "ctnand-qemu-rig", "out")
+# the ctnand QEMU rig (Debian armmp kernel, simmlc and mlcguard modules).
+# $QEMU_RIG, else the rig that tests/linux-ubifs/get-rig.sh builds below dl/,
+# else a ctnand-qemu-rig checkout next to this repository.
+QEMU_RIG = os.environ.get("QEMU_RIG") or next(
+    (d for d in (os.path.join(DL, "ctnand-qemu-rig", "out"),
+                 os.path.join(os.path.dirname(UB), "ctnand-qemu-rig", "out"))
+     if os.path.exists(os.path.join(d, "initrd.img"))),
+    os.path.join(DL, "ctnand-qemu-rig", "out"))
 
 
 def require(*paths):

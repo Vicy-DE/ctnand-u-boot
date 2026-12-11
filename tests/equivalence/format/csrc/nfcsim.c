@@ -26,7 +26,7 @@
  *   the data directly (column i*(block+4+parity)). The interleaved rule is
  *   the one the PIO paths of Linux, U-Boot and the SPL program explicitly;
  *   the hardware's page command matching it is established on hardware
- *   (U-Boot's PIO reader read BSP page-command pages, HANDOFF B.9/B.10).
+ *   (on boards #2 to #4, U-Boot's PIO reader reads BSP page-command pages).
  * - Erased/pattern detection: if all raw bytes of a step (data, user data,
  *   parity) are 0xff (or all 0x00) the step reports NFC_ECC_PAT_FOUND and
  *   PAT_ID bit 0 = 1 for 0xff; with NFC_ECC_EXCEPTION set no ECC error is

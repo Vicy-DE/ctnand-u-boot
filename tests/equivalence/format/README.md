@@ -4,28 +4,30 @@
 This test checks, without hardware, whether the NAND pages written by the
 new stack can be read wherever they must be: by the A20 boot ROM, the SPL,
 U-Boot proper and Linux. The new stack is Linux 6.12 `sunxi_nand`, U-Boot
-2023.01 with the ctnand patches, and `sunxi-spl-image-builder`. The proven
-stack is the Allwinner BSP driver, which wrote the chain that booted on the
-board (HANDOFF §A.14, §A.15, §B.9, §B.10). Byte equality with the BSP format
-is reported for information only. An item passes when the new stack works
-on its own terms.
+2023.01 with the ctnand base series (`patches/series`), and
+`sunxi-spl-image-builder`. The proven stack is the Allwinner BSP driver,
+which wrote the chain that boots boards #2 to #4. Byte equality with the
+BSP format is reported for information only. An item passes when the new
+stack works on its own terms.
 
 ```
-make            # = ./run.sh: build the model, run everything
-make build      # only build work/
-make clean
+./run.sh            # build the model, run everything (also: make)
+./run.sh --record   # and keep the result in results/
+./run.sh --help
 ```
 
-Each item prints `PASS`, `DIFFERENT-BUT-FUNCTIONAL`, `FAIL` or `INFO`. The
-table goes to `results/summary.md` and the evidence to
-`results/details.txt`. The exit status is 1 if any item is `FAIL`. A run
-takes about 5 s. Inputs are read-only, and the Makefile variables point to
-them: the U-Boot 2023.01 tarball from `dl/` (sha256 from `inputs.lock`) with
-P13, `kernel/linux-6.12`, `repo/drivers/sunxi-nand-v12`,
-`out/ctnand/` (run `make build` in the repository first),
-`scratch/uboot-split/spl-hwinit-nand-2023.bin` and the ctnand overlay from
-`dl/ctnand-dt/`. Host needs: gcc, python3, zlib, dtc and patch. Nothing
-touches a device.
+Each item prints `PASS`, `DIFFERENT-BUT-FUNCTIONAL`, `FAIL`, `INFO` or
+`SKIP`. The table goes to `summary.md` and the evidence to `details.txt` in
+`tests/work/equivalence-format/results/`; `results/` here is the recorded
+run. The exit status is 1 if any item is `FAIL`, and 77 if the host cannot
+run the test. A run takes about 5 s.
+
+Inputs, all read-only: the U-Boot 2023.01 tarball, the Linux v6.12 and BSP
+driver sources and the ctnand overlay from `dl/` (`./fetch.sh`, pinned in
+`inputs.lock`), `patches/`, and the build in `out/ctnand/` (`./build.sh
+ctnand`). The SPL binary that ran on the boards is optional and not public:
+see [../README.md](../README.md). Host: x86-64 Linux, gcc with the zlib
+headers, python3, dtc, patch. Nothing touches a device.
 
 ## The model
 
@@ -38,7 +40,7 @@ Unmodified driver code therefore runs against it:
 
 | Stack | Code that runs | How |
 |---|---|---|
-| SPL | `drivers/mtd/nand/raw/sunxi_nand_spl.c`, whole file, unchanged | compiled with stub headers (`csrc/shim_spl/`); copy selection and CRC checks of P2 re-implemented in `csrc/glue_spl.c`; each boot runs in a forked child, so the static `conf` starts fresh as at power-on |
+| SPL | `drivers/mtd/nand/raw/sunxi_nand_spl.c` as the series leaves it (with P14), whole file | compiled with stub headers (`csrc/shim_spl/`); copy selection and CRC checks of P2 re-implemented in `csrc/glue_spl.c`; each boot runs in a forked child, so the static `conf` starts fresh as at power-on. A second library holds the same file with P14 reverted, for the control `R2-ctl` |
 | U-Boot proper | `sunxi_nand.c`: cmd_ctrl, read_buf, randomizer, `hw_ecc_read_chunk/page/subpage`, ECC set-up; `nand_base.c`: `nand_command_lp`, `nand_check_erased_*`, `nand_block_bad`, `nand_get_bits_per_cell` | copied verbatim by `tools/extract_c.py` (with `#line` back to the source) |
 | Linux 6.12 | `sunxi_nand.c`: DMA and PIO page/chunk read and write, BBM randomization, OOB layout, `sunxi_nand_hw_ecc_ctrl_init`, DMA set-up; `nand_base.c`: `nand_block_bad`, `nand_bbm_get_next_page`, `nand_check_erased_*` | copied verbatim; `nand_*_op()` helpers re-implemented in `csrc/glue_linux.c` as plain NFC commands |
 | BSP | `PHY_SimpleWrite[_1K]`, `PHY_SimpleRead_1K`, `PHY_SimpleErase` and everything under them in `nfc_w.c`, `nfc_r.c`, `nand_simple_*.c`, `nand_phy.c` | copied verbatim, with the BSP's own headers; register macros redirected to the model; the driver is 32-bit only, so every call runs on a stack below 4 GiB |
@@ -98,37 +100,42 @@ for information only.
 | E3 | (4) factory markers, U-Boot raw scan vs Linux ECC scan | yes | DIFFERENT-BUT-FUNCTIONAL | – | U-Boot finds all 3 variants. Linux misses a lone 0x00 marker byte on an otherwise erased last page: ECC fails, and `nand_check_erased_ecc_chunk()` counts 8 bitflips (≤ 40) and returns ff. With the on-flash BBT (P1, overlay) and P4, U-Boot uses only Linux's table, so the two always agree |
 | E4 | SPL with copy A erased or all 0x00 | yes | PASS | – | P2 falls back to copy B |
 | R1 | (5) SPL, 40 flips in every step of copy A | yes | PASS | – | copy A loads |
-| **R2** | (5) SPL, one uncorrectable step in copy A | yes | **FAIL** | – | copy B never boots: for page k = 0, 1 and 5 of copy A the SPL divides by zero (hang on the board), for k = 50 and 97 neither copy loads. See finding 1 |
-| R2-fix | same scenarios with `fix/0001-…patch` | n/a | INFO | – | copy B boots in all 5 cases |
+| **R2** | (5) SPL, one uncorrectable step in copy A | yes | **PASS** | – | copy B boots for page k = 0, 1, 5, 50 and 97 of copy A (with P14). See finding 1 |
+| R2-ctl | control: the same scenarios without P14 | n/a | INFO | – | the bug shows: for k = 0, 1 and 5 the SPL divides by zero (a hang on the board), for k = 50 and 97 neither copy loads. If it did not show, this row would be `FAIL` |
 | R3 | (5) U-Boot at 40/41/48/60 flips | yes | PASS | – | 12 of 12 corrected at 40; every case above 40 reported as `-EBADMSG`; 0 silent miscorrections |
 | R4 | (5) Linux at 40/41 flips; erased page with flips, read by U-Boot | yes | PASS | – | corrected at 40, reported at 41; an erased page with ≤ 40 flips reads as ff, which UBI depends on |
 | R5 | (1)(5) boot0 at the BROM read set-up (BCH 64, seed 0x4a80, `NFC_SEQ`) | yes | PASS | – | 24 of 24 pages at 0 and 64 flips; every case above 64 reported, 0 silent. The BSP reader re-reads without the randomizer once 60 or more bits are corrected, so it reports pages with ≥ 60 flips as failed; the ECC engine itself corrects up to 64 |
 
-Last run: 28 items, 22 PASS, 3 DIFFERENT-BUT-FUNCTIONAL, 2 INFO, 1 FAIL (R2).
+Recorded run (with the proven SPL): 28 rows, 23 PASS, 3
+DIFFERENT-BUT-FUNCTIONAL, 2 INFO, 0 FAIL. Without the proven SPL the boot0
+items D2, D3, D5, E and R5 use the SPL of this build, and D4 is `SKIP`.
+Before P14 was in the series, R2 was the one `FAIL`.
 
 ## Findings
 
-1. **The SPL fallback to copy B (P2) fails after an uncorrectable page in
-   copy A (R2).** `nand_read_buffer()` in `sunxi_nand_spl.c` reacts to a page
-   it cannot correct by assuming a shorter seed period: it sets
-   `conf->nseeds = page % nseeds` and reads the page again. If that read
-   fails as well, the shortened value stays in the static `conf`. When the
-   SPL then reads copy B, it uses wrong seeds, and as soon as
-   `page % nseeds` is 0 it computes `page % 0`. The model reports SIGFPE.
-   The A20 SPL is built with `-march=armv7-a` and the private libgcc, so on
-   the board `__aeabi_idivmod` calls `__div0()`, which calls `hang()`. If the
-   failing page's index is a multiple of the current period (for example
-   the header page), the SPL already hangs while reading copy A.
-   - This is the one result here that can stop a board from booting: copy
-     A with a single page beyond 40 bitflips. That can come from wear, read
-     disturb or an interrupted update. P2 was written for exactly this case.
-   - Copies that are erased or have a bad CRC still fall back correctly
-     (E4).
-   - `fix/0001-mtd-rawnand-sunxi_nand_spl-keep-the-seed-period-after-a-read-error.patch`
-     restores the period when the retry fails and never retries with a
-     period of 0. With it, copy B boots in every scenario (R2-fix). It is a
-     candidate only, not part of the ctnand series, and has only run on the
-     model.
+1. **The SPL reader broke the fallback to copy B after an uncorrectable
+   page in copy A (R2); fixed by P14.** `nand_read_buffer()` in
+   `sunxi_nand_spl.c` reacts to a page it cannot correct by assuming a
+   shorter seed period: it sets `conf->nseeds = page % nseeds` and reads the
+   page again. Without P14, if that read fails as well, the shortened value
+   stays in the static `conf`. When the SPL then reads copy B, it uses wrong
+   seeds, and as soon as `page % nseeds` is 0 it computes `page % 0`. The
+   model reports SIGFPE. The A20 SPL is built with the private libgcc, so on
+   the board `__aeabi_idivmod` calls `__div0()`, which calls `hang()`. If
+   the failing page's index is a multiple of the current period (for
+   example the header page), the SPL already hangs while reading copy A.
+   - This was the one result here that could stop a board from booting:
+     copy A with a single page beyond 40 bitflips. That can come from wear,
+     read disturb or an interrupted update. P2 was written for exactly this
+     case.
+   - Copies that are erased or have a bad CRC fell back correctly even
+     without the fix (E4).
+   - The same code is in U-Boot mainline (checked at v2025.04).
+   - P14 (`patches/0002-mtd-rawnand-sunxi_spl-fix-the-seed-period-…`)
+     restores the period when the re-read fails and never retries with a
+     period of 0. With it, copy B boots in every scenario (R2); `R2-ctl`
+     keeps the reproducer alive by running the same scenarios without it.
+     The fix has run on this model only, not on a board.
 2. **Normal pages (A, B, C).** Linux's format is not the BSP's byte for
    byte. The data area, seeds, ECC and layout are identical. The OOB
    differs in 3 places:
@@ -150,9 +157,9 @@ Last run: 28 items, 22 PASS, 3 DIFFERENT-BUT-FUNCTIONAL, 2 INFO, 1 FAIL (R2).
    BCH-64 equals the controller's. Every other comparison uses the same
    hardware engine on both sides. A read-only bench check settles it:
    `nand read.raw` of page 0 of block 0 on a board with the BSP-written SPL
-   must equal bytes 0–1139 of page 0 of
-   `scratch/uboot-split/spl-hwinit-nand-2023-bootpages.img`. D2 predicts
-   this exactly. Upstream, the NextThing CHIP (R8, an A13 derivative, with
+   must equal bytes 0–1139 of page 0 of the image that
+   `sunxi-spl-image-builder` makes from the same SPL. D2 predicts this
+   exactly. Upstream, the NextThing CHIP (R8, an A13 derivative, with
    the same controller) boots from builder images.
 4. **Bad blocks (E).**
    - No page the new stack writes ever looks bad, to U-Boot or to Linux.
@@ -162,8 +169,7 @@ Last run: 28 items, 22 PASS, 3 DIFFERENT-BUT-FUNCTIONAL, 2 INFO, 1 FAIL (R2).
    - Linux misses a factory-bad block marked only by a single 0x00 byte
      (E3). Design 02 §11 step 7 (re-mark the harvested list) covers this.
      Without that step, UBI would only find such a block at run time.
-   - The SPL has no bad-block check; P2's copy B covers a bad block 4 (E4),
-     subject to finding 1.
+   - The SPL has no bad-block check; P2's copy B covers a bad block 4 (E4).
 
 ## Limits
 
@@ -182,12 +188,11 @@ Last run: 28 items, 22 PASS, 3 DIFFERENT-BUT-FUNCTIONAL, 2 INFO, 1 FAIL (R2).
 
 | Path | Content |
 |---|---|
-| `Makefile`, `run.sh` | build (pristine U-Boot + P13 into `work/`, extraction, `work/libctnandsim*.so`) and run |
+| `run.sh` | the entry point: checks the host and the inputs, builds, runs |
+| `Makefile` | the build: U-Boot 2023.01 + `patches/series` into the work directory, extraction, `libctnandsim.so` and `libctnandsim-nop14.so` |
 | `csrc/nfcsim.[ch]` | the controller and chip model, ECC and scrambler |
 | `csrc/glue_*.c`, `csrc/shim_*` | environment for the copied driver code; harness API |
 | `tools/extract_c.py` | copies functions, tables and `#define`s out of the sources |
 | `py/sources.py` | reads every table and parameter from the sources and build outputs |
 | `py/sim.py`, `py/run_tests.py` | ctypes front end; the comparisons |
-| `fix/` | candidate SPL fix for R2 |
-| `results/` | output of the last run |
-| `work/` | generated, not in git |
+| `results/` | the recorded run (`run.sh --record`) |

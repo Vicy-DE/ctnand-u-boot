@@ -11,72 +11,88 @@ QEMU has no A20, so hardware init cannot be emulated. The test compares the
 configuration, the control device tree and the machine code instead.
 
 ```
-make                 # = ./run.sh: build what is missing, compare, write report/
-make rerun           # = ./run.sh --no-build: compare again with the existing builds
-HWINIT_WORK=/scratch/dir ./run.sh     # build directory (default <repo>/build/equivalence-hwinit)
+./run.sh             # build what is missing or stale, compare (also: make)
+./run.sh --no-build  # compare again with the existing builds
+./run.sh --record    # and keep the report in report/
+./run.sh --help
 ```
 
-Output: `report/REPORT.md` gives PASS, EXPECTED-DIFF or UNEXPECTED-DIFF for
-each item. `report/summary.txt` and `report/*.txt` hold the details, and
-`report/runs.log` has one line per run. The exit status is 0 when no item is
-UNEXPECTED-DIFF or FAIL. Tools: the `arm-linux-gnueabihf-` binutils/gcc,
-`dtc`, `dpkg-deb`, `python3` (standard library only). It never touches
-hardware or `/dev`.
+Output: `REPORT.md` gives PASS, EXPECTED-DIFF, UNEXPECTED-DIFF, FAIL or SKIP
+for each item; `summary.txt` and the other `*.txt` files hold the details.
+They are written to `build/equivalence-hwinit/report/`. `report/` here is the
+recorded run, and `report/runs.log` has one line per recorded run. The exit
+status is 0 when no item is UNEXPECTED-DIFF or FAIL. Tools: the
+`arm-linux-gnueabihf-` binutils and gcc, `dtc`, `patch`, `python3` (standard
+library only). It never touches hardware or `/dev`.
+
+**The proven side.** The binaries that ran on the boards are not public.
+`proven/ct4.config` and `proven/ct4-sources.patch` are: the configuration of
+the proven U-Boot and the three source files in which it differs from
+U-Boot 2023.01. `run.sh` rebuilds the proven U-Boot from them. Without the
+archive of the binaries, that rebuild is the proven side, and items P1 and
+P2 are SKIP. With it (`PROVEN_DIR`, see [../README.md](../README.md)), the
+archived build tree is the proven side, P1 identifies its files as the ones
+that ran, and P2 shows that the public rebuild has the same code. The
+recorded run used the archive.
 
 ## Result
 
 **Overall: EXPECTED-DIFF.** There is no UNEXPECTED-DIFF. Every difference
-comes from P1, P2, P6 or the `ctnand.config` / layout fragments, and none
-of them touches DRAM, clock, PMIC, UART or pinmux initialisation.
+comes from P1, P2, P14, P6 or the `ctnand.config` / layout fragments, and
+none of them touches DRAM, clock, PMIC, UART or pinmux initialisation.
 
 | item | check | result |
 |---|---|---|
 | P1 | which files are the proven ones | PASS |
-| P2 | the proven tree's .config reproduces the proven ELFs | PASS |
+| P2 | the public rebuild (2023.01 + `proven/`) has the code of the proven ELFs | PASS |
 | P3 | the analysed ctnand ELFs are those of `out/ctnand` | PASS |
 | T1 | the comparison does flag a real hardware-init change | PASS: a ctnand SPL rebuilt with `DRAM_CLK` 480 and `AXP_DCDC2_VOLT` 1425 shows exactly `dram_para` and `sunxi_board_init` as CODE |
 | C1 | `.config`, all 1775 options | EXPECTED-DIFF: 45 differ, all expected; 394 hardware options, 4 differ (3 SPL loader options from P2, `NAND_BBT_READONLY` from P4) |
 | C2 | board-header `#define`s (UART clock/ports, SDRAM base, init RAM) | PASS |
 | D1 | control DTB, 202 nodes | EXPECTED-DIFF: 3 properties of `nand@0` (P1) |
-| M1 | SPL machine code, 268 symbols | EXPECTED-DIFF: every DRAM/clock/PMIC/I2C/UART/GPIO/timer/NAND-reader function is IDENTICAL or RELOC; differences only in the P2 image-load path |
-| M2 | SPL SRAM stack during `board_init_f` | EXPECTED-DIFF: same demand (≤ 464 B), margin 2332 → 856 B |
+| M1 | SPL machine code, 268 symbols | EXPECTED-DIFF: every DRAM/clock/PMIC/I2C/UART/GPIO/timer function and the NAND controller set-up is IDENTICAL or RELOC; differences only in the image-load path (P2) and in the NAND read loop (P14) |
+| M2 | SPL SRAM stack during `board_init_f` | EXPECTED-DIFF: same demand (≤ 464 B), margin 2332 → 784 B; fails below 512 B |
 | M3 | U-Boot proper, hardware-related files (710 symbols) | EXPECTED-DIFF: 708 IDENTICAL/RELOC; `env_get_location` (no stored env) and `ofnode_get_path` (CMD_MTD off) |
-| L1 | SPL NAND loader | EXPECTED-DIFF: copy A at 0x800000 (block 4), loaded exactly as before; P2 adds copy B at block 6 and CRC checks |
-| S1 | size budget | EXPECTED-DIFF: SPL 21428 → 22904 B of 24480 B; same eGON header and length |
+| L1 | SPL NAND loader | EXPECTED-DIFF: copy A at 0x800000 (block 4), loaded as before; P2 adds copy B at block 6 and CRC checks; the reader's source differs only inside `nand_read_buffer()` (P14) |
+| S1 | size budget | EXPECTED-DIFF: SPL 21428 → 22976 B of 24480 B; same eGON header and length |
 | R1 | ctnand-rr vs ctnand | EXPECTED-DIFF: same SPL code; U-Boot proper differs only by P6 |
 
 ## Which binaries are "proven" (P1, P2)
 
-These are the binaries that ran:
+These are the binaries that ran (paths inside the archive):
 
 | file | role | identical to |
 |---|---|---|
 | `armbian/u-boot-cubietruck-nand_2023.01-ct4.1_armhf.deb`: `sunxi-spl.bin` | SPL in blocks 0–3 of boards #2–#4 | `u-boot-2023.01/spl/sunxi-spl.bin` = `scratch/uboot-split/spl-hwinit-nand-2023.bin` (FEL smoke test, first standalone boot) |
 | same deb: `u-boot.img` | U-Boot ct4 in block 4 | `armbian/chain-ct4/uboot-proper-ct4.img`; its uImage payload = `u-boot-2023.01/u-boot-dtb.bin` |
 
-The test also confirms that `objcopy` of `u-boot-2023.01/u-boot` plus
+P1 also confirms that `objcopy` of `u-boot-2023.01/u-boot` plus
 `dts/dt.dtb` gives `u-boot-dtb.bin`. Likewise, `objcopy` of
 `spl/u-boot-spl` gives the payload of `sunxi-spl.bin` after the
-0x60-byte eGON header. **So the tree's ELFs `spl/u-boot-spl` and
+0x60-byte eGON header. **So the archived ELFs `spl/u-boot-spl` and
 `u-boot` are exactly the proven SPL and U-Boot ct4.** The eGON checksum,
 the uImage header CRC and the uImage data CRC all check out.
 
-The proven SPL ELF dates from 2026-07-06, but the tree's `.config` dates
-from 2026-07-10 (ct3/ct4 changed only the bootcmd). So P2 rebuilds the
-pristine 2023.01 tarball, with the 3 tree sources that differ from it and
-that `.config`. The result has the same `.config` after `olddefconfig`, an
-SPL that is byte-identical in all 262 symbols, and a U-Boot identical in
-4419 of 4420 symbols. The exception is `version_string`, which differs only
-in the build date. **The `.config` therefore describes the proven SPL
-exactly**, and comparing configurations is valid.
+P2 ties the public files to them. `run.sh` first requires that
+`proven/ct4.config` is the archived tree's `.config` and that
+`proven/ct4-sources.patch` gives exactly its changed sources. It then
+compares the rebuild (pristine 2023.01 tarball + `proven/`) with the
+archived ELFs: the same `.config` after `olddefconfig`, an SPL that is
+byte-identical in all 262 symbols, and a U-Boot identical in 4419 of 4420
+symbols. The exception is `version_string`, which differs only in the build
+date. The archived SPL ELF dates from 2026-07-06 and the `.config` from
+2026-07-10 (ct3/ct4 changed only the bootcmd), so this also shows that
+**the `.config` describes the proven SPL exactly**, and comparing
+configurations is valid.
 
 The 3 changed sources are a pylibfdt Makefile stub, the ct3
 `nand_block_checkbad() { return 0; }` hack and the nfc node in the board DTS.
 
 On the new side, `run.sh` builds `ctnand` and `ctnand-rr` with
-`KEEP_BUILD=1 ./build.sh` in the work directory. P3 checks that every output
-matches the repository's `out/ctnand` byte for byte. It also checks that the
-kept ELFs produce those outputs.
+`KEEP_BUILD=1 ./build.sh` in the work directory, again whenever the patches,
+the configuration fragments or `inputs.lock` change. P3 checks that every
+output matches the repository's `out/ctnand` byte for byte. It also checks
+that the kept ELFs produce those outputs.
 
 ## Method
 
@@ -137,7 +153,11 @@ constants.
 **M2 stack (`stackdepth.py`).** Until `board_init_f` returns, the SPL runs
 on an SRAM stack that starts at `CONFIG_SPL_STACK` minus the malloc_f and
 gd reserve, and grows down toward the end of the image. This phase covers
-clocks, UART, PMIC and DRAM init. `stackdepth.py` computes a static worst
+clocks, UART, PMIC and DRAM init. Nothing stops the stack from growing into
+the image, so M2 requires a margin of at least 512 B
+(`stackdepth.MIN_SRAM_MARGIN`) and is FAIL below it.
+`tests/check-static.py` applies the same check to the SPL of every variant
+in `out/`, without the proven side. `stackdepth.py` computes a static worst
 case over the call graph of `board_init_f`:
 - The frame of a function is the sum of all its stack decrements.
 - Tail calls count as calls.
@@ -145,7 +165,9 @@ case over the call graph of `board_init_f`:
   → `eserial*`, tiny-printf → `putc_*`; `cyclic_run` has none because
   `cyclic_register` is not linked.
 
-The result is an upper bound.
+The result is an upper bound, with one exception that the report lists
+under "recursion": a call cycle is counted once. The cycles here are the
+console output inside `hang()` and `printf()` on error paths.
 
 **L1 NAND loader.** This item shows the configuration, which objects the
 SPL builds from `drivers/mtd`, and the `CONFIG_` symbols that
@@ -153,7 +175,9 @@ SPL builds from `drivers/mtd`, and the `CONFIG_` symbols that
 (`mov.w r0, #8388608` for 0x800000, 0xc00000, the `crc32_wd` call) and
 gives the instruction diff of the old loader against the new per-copy
 loader. It also parses the uImages (magic, header CRC, data CRC, load,
-entry).
+entry). For the reader `sunxi_nand_spl.c` it compares the two source files:
+`nand_spl_load_image`, into which GCC inlines the whole reader, may differ
+only if every changed source line lies inside `nand_read_buffer()` (P14).
 
 **S1 sizes.** Sizes are checked against `SPL_MAX_SIZE`, the eGON header is
 compared byte for byte except the checksum, and both checksums are
@@ -226,13 +250,19 @@ proper, not hardware init.
 | I2C mvtwsi | 16 | 12 IDENTICAL, 4 RELOC |
 | GPIO | 4 | 3 IDENTICAL, 1 RELOC |
 | UART ns16550 / serial | 24 | 17 IDENTICAL, 7 RELOC |
-| NAND SPL reader `sunxi_nand_spl.c` (incl. `ecc_bytes`, `random_seed`) | 11 | 6 IDENTICAL, 5 RELOC |
+| NAND SPL reader `sunxi_nand_spl.c` (incl. `ecc_bytes`, `random_seed`) | 11 | 10 IDENTICAL or RELOC, `nand_spl_load_image` CODE (P14) |
 | SPL NAND loader `spl_nand.c` | 6 | 4 IDENTICAL/RELOC, `spl_nand_load_image` CODE, `spl_nand_load_copy` ONLY-B (P2) |
 | SPL framework | 30 | 21 IDENTICAL/RELOC, 9 differences (below) |
 | MMC, common, lib, no line info | 98 | IDENTICAL/RELOC except `image_check_hcrc` and `crc32*` (new, P2) |
 
-The 16 differences (`report/spl-diffs.txt`) all belong to loading the U-Boot
+The 17 differences (`report/spl-diffs.txt`) all belong to loading the U-Boot
 image:
+- `nand_spl_load_image` (P14): the read loop `nand_read_buffer()`, inlined
+  here, keeps the seed period and restores it after a failed re-read. GCC
+  allocates the registers of the whole function anew, so its listing differs
+  throughout (640 → 716 B); L1 shows that the source differs only in those
+  14 lines. `nand_init`, the pinmux and clock set-up, `nand_read_page` and
+  both tables are IDENTICAL or RELOC.
 - `spl_nand_load_image` (P2) and the new `spl_nand_load_copy`. The latter is
   the old element loader plus the CRC check; `nand-loader.txt` shows the
   instruction diff.
@@ -256,12 +286,13 @@ image:
 | | initial sp | image end | SRAM between | worst-case `board_init_f` | margin |
 |---|---|---|---|---|---|
 | proven | 0x5f00 | 0x5414 | 2796 B | 464 B | 2332 B |
-| new | 0x5f00 | 0x59d8 | 1320 B | 464 B | **856 B** |
+| new | 0x5f00 | 0x5a20 | 1248 B | 464 B | **784 B** |
 
 The stack demand is the same because the code is the same. The new SPL is
-1476 bytes longer, which moves its end that much closer to the stack. The
-static bound leaves 856 B. P2 itself runs later, on the DRAM stack
-(`SPL_STACK_R` at 0x4fe00000).
+1548 bytes longer (P2 with CRC32 1476 B, P14 72 B), which moves its end that
+much closer to the stack. The static bound leaves 784 B; the guard is at
+512 B. P2 and P14 themselves run later, on the DRAM stack (`SPL_STACK_R` at
+0x4fe00000).
 
 ### U-Boot proper (M3)
 
@@ -292,8 +323,11 @@ are listed with their attribution in `report/proper-other.txt`.
   detects the format and caches it in `static struct nfc_config conf`:
   address cycles (5 then 4), page size (2K…16K), ECC step (1K then 512),
   strength (from the maximum down), and scrambling with the seed table.
-  This code is IDENTICAL or RELOC, so **ECC detection and the page size are
-  unchanged**. The page/OOB/ECC options only feed the
+  The source of this code is the same on both sides, so **ECC detection and
+  the page size are unchanged**; its machine code is part of
+  `nand_spl_load_image`, which P14 changes (see M1). P14 only acts after a
+  page could not be corrected: a good copy A is read with the same
+  controller commands as before. The page/OOB/ECC options only feed the
   `sunxi-spl-with-ecc.bin` image builder, whose boot0 page format is the
   subject of `tests/equivalence/format`.
 - Copy A: `spl_nand_get_uboot_raw_page()` is IDENTICAL and returns 0x800000
@@ -319,7 +353,8 @@ P2's change in behaviour:
 | block 6 also bad | — | `failed to boot from all boot devices`, hang (the proven end state) |
 
 Once the format has been detected on copy A, copy B is read with the cached
-format; the reader code is unchanged. Booting takes slightly longer
+format. P14 makes sure that an uncorrectable page in copy A leaves that
+cached format intact; `tests/equivalence/format` item R2 runs this case. Booting takes slightly longer
 (header CRC + data CRC over ~780 KiB in the SPL).
 
 ### Size (S1)
@@ -327,7 +362,7 @@ format; the reader code is unchanged. Booting takes slightly longer
 | | u-boot-spl.bin | of SPL_MAX_SIZE | eGON length | u-boot.img | of block − page |
 |---|---|---|---|---|---|
 | proven | 21428 B | 24480 B (3052 free) | 0x6000 | 779140 B | 2088960 B |
-| new | 22904 B | 24480 B (1576 free) | 0x6000 | 799596 B | 2088960 B |
+| new | 22976 B | 24480 B (1504 free) | 0x6000 | 799596 B | 2088960 B |
 
 The eGON headers are byte-identical apart from the checksum ("SPL" v2,
 dt-name `sun7i-a20-cubietruck`, length 0x6000), and both checksums are
@@ -363,13 +398,13 @@ Neither touches clocks, DRAM, PMIC, UART or pinmux.
    ECC values equal what the proven U-Boot used implicitly.
 2. **Expected, and judged safe:** P2's loader changes (described above),
    which only alter the cases in which the proven SPL would have started a
-   damaged or foreign image or stopped; the ECC/BBT properties of P1; and
-   the U-Boot proper option changes of `ctnand.config`.
+   damaged or foreign image or stopped; P14, which only alters what the
+   reader does after an uncorrectable page; the ECC/BBT properties of P1;
+   and the U-Boot proper option changes of `ctnand.config`.
 3. **Risk to watch: SRAM stack margin.** The `board_init_f` stack bound
-   keeps 856 B of margin, down from 2332 B. The demand is unchanged, so this
+   keeps 784 B of margin, down from 2332 B. The demand is unchanged, so this
    is low risk, but any further SPL growth eats directly into the margin.
-   M2 fails if the margin drops to 0. Tightening it to a minimum (e.g.
-   512 B) before adding SPL features would be prudent.
+   M2 and `tests/check-static.py` fail below 512 B.
 4. **Not covered here (needs hardware or the format test):**
    - the BROM reading the new boot0 pages (`tests/equivalence/format`);
    - P2's fallback paths on real flash (bench T3/T10);
@@ -380,9 +415,10 @@ Neither touches clocks, DRAM, PMIC, UART or pinmux.
 
 | file | content |
 |---|---|
-| `run.sh`, `Makefile` | entry points |
+| `run.sh` | the entry point (`Makefile`: shortcuts to it) |
+| `proven/` | the proven U-Boot as source: its `.config` and its 3 changed files as a patch against U-Boot 2023.01 |
 | `hwinit.py` | the checks and the report |
 | `elfcmp.py` | ELF reader and relocation-normalised function/object comparison |
-| `stackdepth.py` | static worst-case stack depth |
+| `stackdepth.py` | static worst-case stack depth; the 512 B guard that `tests/check-static.py` shares |
 | `expected.py` | every expected difference with origin and reason |
-| `report/` | the output of the last run (committed after every run), `runs.log` |
+| `report/` | the recorded run (`run.sh --record`), `runs.log` |

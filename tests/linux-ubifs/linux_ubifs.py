@@ -19,8 +19,9 @@ RAM); every cut -> some consistent kernel (A, B, C or a slot), no write.
 
 The rig is a directory with vmlinuz (Debian's armmp kernel) and initrd.img
 (busybox, mtd-utils, the kernel's UBI/UBIFS modules, simmlc.ko and
-mlcguard.ko): $QEMU_RIG, default ../ctnand-qemu-rig/out next to this
-repository. Without it, or without qemu-system-arm, the test is skipped
+mlcguard.ko): $QEMU_RIG, or dl/ctnand-qemu-rig/out, which get-rig.sh (or
+"make rig") builds from the public ctnand-qemu-rig repository at a pinned
+commit. Without a rig, or without qemu-system-arm, the test is skipped
 (exit status 77).
 
 Usage: linux_ubifs.py [--cuts N,N,...] [--blocks 4032] [-j N]
@@ -170,7 +171,7 @@ def main():
     missing = [p for p in (os.path.join(RIG, "vmlinuz"), os.path.join(RIG, "initrd.img"))
                if not os.path.exists(p)]
     if missing or not shutil.which("qemu-system-arm"):
-        print("SKIP  linux-ubifs: %s" % ("no QEMU rig (%s); set QEMU_RIG" % ", ".join(missing)
+        print("SKIP  linux-ubifs: %s" % ("no QEMU rig (%s); run \"make rig\" or set QEMU_RIG" % ", ".join(missing)
                                          if missing else "qemu-system-arm not installed"))
         return SKIP
     I.require(os.path.join(I.TEST_WORK, "facts.json"), MK.VMLINUZ, MK.DTB, MK.DTBO, MK.LAYOUT)
