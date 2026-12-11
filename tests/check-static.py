@@ -9,7 +9,13 @@
             keyed autoboot and reset-on-timeout; test switches only in the
             test variant; the sandbox uses the production values
   env       default environment: the boot order and the fallback after each
-            step, no command that writes to the flash
+            step; the FIT slots newest first (generation probe inside the
+            slot partitions of mtdparts, cheap reads, tie and no-generation
+            rules); every command of the ctnand scripts from a read-only
+            list and built in; no command that writes to the flash
+  env-diff  default environment against that of the previous release
+            (tests/env-baseline/): every added, removed or changed variable
+            is explained in ENV_CHANGES, and nothing else differs
   dtb       NAND node of U-Boot's own DTB
   images    image headers, CRCs and size limits
   stack     SPL: static worst case of the SRAM stack (board_init_f: clocks,
@@ -216,6 +222,31 @@ WRITES = re.compile(r"\b(saveenv|env save|nand (write|erase|scrub|torture|markba
                     r"fatwrite|ext4write|mmc write|sf (write|erase))")
 
 
+# The ctnand scripts may use only these commands, all of them read-only:
+# nand only "read", fdt only "addr", "header get" and "get", ubi only "part".
+# CONFIG_* : the option that builds the command in (setenv: always built).
+READONLY_CMDS = {"setenv": None, "run": "CONFIG_CMD_RUN", "echo": "CONFIG_CMD_ECHO",
+                 "test": "CONFIG_HUSH_PARSER", "itest": "CONFIG_CMD_ITEST", "itest.s": "CONFIG_CMD_ITEST",
+                 "setexpr": "CONFIG_CMD_SETEXPR", "bootm": "CONFIG_CMD_BOOTM", "ubifsmount": "CONFIG_CMD_UBIFS",
+                 "ubifsumount": "CONFIG_CMD_UBIFS", "nand": "CONFIG_CMD_NAND", "fdt": "CONFIG_CMD_FDT",
+                 "ubi": "CONFIG_CMD_UBI"}
+READONLY_SUB = {"nand": {"read"}, "fdt": {"addr", "header", "get"}, "ubi": {"part"}}
+HUSH_WORDS = {"if", "then", "else", "elif", "do", "while", "until", "!"}
+
+
+def hush_commands(script):
+    """The simple commands of a hush script, as word lists (no loop or
+    if keywords, no "for x in ..." heads)."""
+    out = []
+    for part in re.split(r";|&&|\|\|", script):
+        words = part.split()
+        while words and words[0] in HUSH_WORDS:
+            words = words[1:]
+        if words and words[0] not in ("fi", "done", "for"):
+            out.append(words)
+    return out
+
+
 def check_env(v, env, dup, cfg):
     check(not dup, "%s: no variable defined twice in the default environment" % v, dup)
     check(env.get("bootcmd") == "run ctnand_bootcmd", "%s: bootcmd runs ctnand_bootcmd" % v)
@@ -237,11 +268,46 @@ def check_env(v, env, dup, cfg):
           "/boot/" in env.get("boot_prefixes", "").split(),
           "%s: looks for /boot/extlinux/extlinux.conf" % v)
     sl = env.get("ctnand_slots", "")
-    m = re.search(r"for ctnand_slot in ([^;]+);", sl)
-    slots = m.group(1).split() if m else []
-    check(slots == ["boot-a", "boot-b"] and all(s in names for s in slots),
-          "%s: slots tried in the order boot-a, boot-b (both partitions exist)" % v, slots)
-    check(sl.startswith("setenv bootargs;"), "%s: bootargs cleared before the slots (FIT DTB has them)" % v)
+    check(sl == "setenv bootargs; run ctnand_slot_order; for ctnand_slot in ${ctnand_order}; do "
+                "run ctnand_slot_boot; done; echo ctnand: no bootable FIT slot",
+          "%s: ctnand_slots = clear bootargs (the FIT DTB has them), order the slots, try each in that order, "
+          "then fall through" % v, sl)
+    # newest first: the generation of each slot, boot-b first only if it is newer
+    parts = {n: (o, s) for n, o, s, _ in parse_mtdparts(cfg["CONFIG_MTDPARTS_DEFAULT"])[1]}
+    offs = {s: int(env.get("ctnand_%s_off" % s.replace("-", "_"), "-1"), 16) for s in ("boot-a", "boot-b")}
+    size = int(env.get("ctnand_slot_size", "-1"), 16)
+    check(all(s in parts and parts[s] == (offs[s], size) for s in offs),
+          "%s: ctnand_boot_a_off, ctnand_boot_b_off, ctnand_slot_size = boot-a and boot-b of mtdparts" % v,
+          (offs, size))
+    so = env.get("ctnand_slot_order", "")
+    probes = re.findall(r"setenv ctnand_probe (\S+); setenv ctnand_probe_off \$\{ctnand_(\w+)_off\}; "
+                        r"run ctnand_probe_gen; setenv ctnand_gen_(\w) \$\{ctnand_gen\};", so)
+    check(probes == [("boot-a", "boot_a", "a"), ("boot-b", "boot_b", "b")],
+          "%s: ctnand_slot_order gets the generation of boot-a and boot-b, each at its own offset" % v, probes)
+    check(re.search(r"setenv ctnand_order boot-a boot-b; if test -n \"\$\{ctnand_gen_b\}\"; then "
+                    r"if test -z \"\$\{ctnand_gen_a\}\" \|\| itest\.s \$\{ctnand_gen_b\} -gt "
+                    r"\$\{ctnand_gen_a\}; then setenv ctnand_order boot-b boot-a; fi; fi;", so),
+          "%s: boot-b first only if its generation is valid and boot-a has none or a lower one; "
+          "boot-a first on a tie and when neither has one" % v)
+    pg = env.get("ctnand_probe_gen", "")
+    check(pg.startswith("setenv ctnand_gen; setenv ctnand_str_nand 0; setenv ctnand_str_end 0; ")
+          and "nand read ${ctnand_fit_addr} ${ctnand_probe} 0x2000 && fdt addr -q ${ctnand_fit_addr} &&" in pg,
+          "%s: probe: no generation unless found; reads the header page with bad-block skipping" % v)
+    check("fdt header get ctnand_str_len size_dt_strings && itest ${ctnand_str_len} -le 0x2000;" in pg and
+          "nand read ${ctnand_str_ram} ${ctnand_str_nand} ${ctnand_str_len} &&" in pg,
+          "%s: probe: then only the FDT strings block (at most 8 KiB, 16 KiB with its page offset) per try" % v)
+    step = re.search(r"setexpr ctnand_str_nand \$\{ctnand_str_nand\} \+ (0x[0-9a-f]+); done;", pg)
+    check(step and int(step.group(1), 16) == BLOCK and
+          "setexpr ctnand_str_end ${ctnand_probe_off} + ${ctnand_slot_size};" in pg and
+          "while itest ${ctnand_str_nand} -lt ${ctnand_str_end}; do" in pg,
+          "%s: probe: tries advance by one erase block and start inside the slot" % v)
+    check("fdt get size ctnand_desc / description; then fdt get value ctnand_gen / ctnand,generation; "
+          "setenv ctnand_str_end 0; fi;" in pg,
+          "%s: probe: the strings block counts as found once /description (mandatory in a FIT) resolves; "
+          "then /ctnand,generation, and no further try" % v)
+    check("if test -n \"${ctnand_gen}\" && itest.s ${ctnand_gen} -ge 0x00000000 && "
+          "itest.s ${ctnand_gen} -le 0x0000FFFF; then" in pg and "else setenv ctnand_gen;" in pg,
+          "%s: probe: a generation counts only as one cell 0x00000000 to 0x0000FFFF (else none)" % v)
     sb = env.get("ctnand_slot_boot", "")
     check(re.search(r"nand read \$\{ctnand_fit_addr\} \$\{ctnand_slot\} 0x2000 &&\s*fdt addr .*"
                     r"fdt header get ctnand_fit_size totalsize &&\s*nand read .*\$\{ctnand_fit_size\}; "
@@ -250,18 +316,41 @@ def check_env(v, env, dup, cfg):
     check(env.get("verify", "yes") != "no", "%s: FIT hashes verified (verify not 'no')" % v)
     fit = int(env.get("ctnand_fit_addr", "0"), 16)
     ram = int(env.get("ramdisk_addr_r", "0"), 16)
-    check(fit >= ram + (64 << 20) and fit + (48 << 20) <= 0x40000000 + (1 << 30),
-          "%s: FIT buffer (48 MiB) clear of kernel/ramdisk, inside 1 GiB" % v, hex(fit))
+    check(fit >= ram + (64 << 20) and fit + size + 0x4000 <= 0x40000000 + (1 << 30),
+          "%s: FIT buffer (slot size, plus 16 KiB of the probe) clear of kernel/ramdisk, inside 1 GiB" % v,
+          hex(fit))
     check(re.search(r"setenv boot_targets mmc0 scsi0 usb0 pxe dhcp;\s*run distro_bootcmd$",
                     env.get("ctnand_rescue", "")),
           "%s: rescue: SD, SATA, USB, PXE, DHCP" % v)
     bad = sorted(k for k, x in env.items() if WRITES.search(x))
     check(not bad, "%s: no default-environment script writes to flash or storage" % v, bad)
+    scripts = {k: x for k, x in env.items()
+               if (k.startswith("ctnand_") or k in ("altbootcmd", "bootcmd_ubifs0", "bootcmd_ubifs0alt"))
+               and not re.fullmatch(r"(0x)?[0-9a-fA-F]+", x)}
+    other, used = [], set()
+    for k, x in sorted(scripts.items()):
+        for words in hush_commands(x):
+            if re.fullmatch(r"\w+=\S*", words[0]):         # hush local variable
+                continue
+            ok = words[0] in READONLY_CMDS and (words[0] not in READONLY_SUB or
+                                                (len(words) > 1 and words[1] in READONLY_SUB[words[0]]))
+            if ok:
+                used.add(words[0])
+            else:
+                other.append("%s: %s" % (k, " ".join(words[:2])))
+    known = {"ctnand_bootcmd", "ctnand_fs", "ctnand_slots", "ctnand_slot_order", "ctnand_probe_gen",
+             "ctnand_slot_boot", "ctnand_rescue", "bootcmd_ubifs0"}
+    check(not other and known <= set(scripts),
+          "%s: the %d ctnand scripts use only read-only commands (nand read, fdt addr/header get/get, "
+          "ubi part, ...)" % (v, len(scripts)), other or sorted(known - set(scripts)))
+    missing = sorted({READONLY_CMDS[c] for c in used if READONLY_CMDS[c] and cfg.get(READONLY_CMDS[c]) != "y"})
+    check(not missing, "%s: every command of the ctnand scripts is built in (%s)" % (v, ", ".join(sorted(used))),
+          missing)
     if v == "ctnand-bc":
         alt = [s.strip() for s in env.get("altbootcmd", "").split(";")]
         check(alt[1:] == ["run ctnand_slots", "setenv boot_targets fel ubifs0alt", "run distro_bootcmd",
                           "run ctnand_rescue"],
-              "%s: altbootcmd = slots; FEL script and filesystem; rescue" % v, alt)
+              "%s: altbootcmd = slots (newest first, ctnand_slots); FEL script and filesystem; rescue" % v, alt)
         fs = env.get("bootcmd_ubifs0alt", "")
         m = re.match(r"if ubi part (\S+) && ubifsmount ubi0:(\S+); then (.*) ubifsumount; fi$", fs)
         check(m and m.group(1) in names and m.group(2) == "rootfs",
@@ -271,6 +360,42 @@ def check_env(v, env, dup, cfg):
               fs.count("ubi part") == 1 and fs.count("ubifsmount") == 1,
               "%s: altbootcmd scans extlinux-prev.conf, then extlinux.conf, on one mount" % v, confs)
         check(env.get("bootlimit") == "3", "%s: bootlimit=3" % v)
+
+
+# ---- environment diff ---------------------------------------------------------
+# The default environment of the previous release, d580237
+# (tests/env-baseline/<variant>, u-boot-initial-env of that build;
+# ctnand-rr and ctnand-t3 have that of ctnand), and the reason for every
+# variable that differs from it. Renew both with the next change of
+# ctnand.env.
+ENV_BASELINE = "d580237"
+ENV_CHANGES = {
+    "ctnand_slots": "changed: runs ctnand_slot_order, then tries the slots in ${ctnand_order}, "
+                    "no longer always boot-a, boot-b",
+    "ctnand_slot_order": "new: the generation of boot-a and boot-b; boot-b first if it is valid and boot-a "
+                         "has none or a lower one, else boot-a first",
+    "ctnand_probe_gen": "new: /ctnand,generation of one slot from its header page and FDT strings block, "
+                        "with bad-block skipping, not the whole image",
+    "ctnand_boot_a_off": "new: NAND offset of boot-a; the probe reads inside the slot by offset",
+    "ctnand_boot_b_off": "new: NAND offset of boot-b",
+    "ctnand_slot_size": "new: size of a slot; no try of the probe starts beyond it",
+}
+
+
+def check_env_diff(v, env, show):
+    base = os.path.join(UB, "tests", "env-baseline", "ctnand-bc" if v == "ctnand-bc" else "ctnand")
+    old, _ = env_file(base)
+    changed = sorted(k for k in set(old) | set(env) if old.get(k) != env.get(k))
+    unexplained = [k for k in changed if k not in ENV_CHANGES]
+    stale = [k for k in ENV_CHANGES if k not in changed]
+    check(not unexplained and not stale,
+          "%s: default environment vs %s: %d variables differ, each one explained" % (v, ENV_BASELINE, len(changed)),
+          {"unexplained": unexplained, "explained, but equal": stale})
+    if show:
+        print("env-diff %s -> this build (%s):" % (ENV_BASELINE, v))
+        for k in changed:
+            sign = "+" if k not in old else "-" if k not in env else "~"
+            print("  %s %-18s %s" % (sign, k, ENV_CHANGES.get(k, "NOT EXPLAINED")))
 
 
 # ---- DTB -------------------------------------------------------------------
@@ -422,6 +547,7 @@ def main():
         check_config(v, cfg)
         if v != "sandbox":
             check_env(v, env, dup, cfg)
+            check_env_diff(v, env, show=(v == "ctnand"))
             check_dtb(v, d)
             check_images(v, d, cfg)
             check_stack(v, d, cfg)

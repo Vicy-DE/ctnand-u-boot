@@ -1,0 +1,67 @@
+altbootcmd=echo ctnand: boot limit reached, trying the FIT slots first; run ctnand_slots; setenv boot_targets fel ubifs0alt; run distro_bootcmd; run ctnand_rescue
+arch=arm
+baudrate=115200
+board=sunxi
+board_name=sunxi
+boot_a_script=load ${devtype} ${devnum}:${distro_bootpart} ${scriptaddr} ${prefix}${script}; source ${scriptaddr}
+boot_efi_binary=load ${devtype} ${devnum}:${distro_bootpart} ${kernel_addr_r} efi/boot/bootarm.efi; if fdt addr -q ${fdt_addr_r}; then bootefi ${kernel_addr_r} ${fdt_addr_r};else bootefi ${kernel_addr_r} ${fdtcontroladdr};fi
+boot_efi_bootmgr=if fdt addr -q ${fdt_addr_r}; then bootefi bootmgr ${fdt_addr_r};else bootefi bootmgr;fi
+boot_extlinux=sysboot ${devtype} ${devnum}:${distro_bootpart} any ${scriptaddr} ${prefix}${boot_syslinux_conf}
+boot_net_usb_start=usb start
+boot_prefixes=/ /boot/
+boot_script_dhcp=boot.scr.uimg
+boot_scripts=boot.scr.uimg boot.scr
+boot_syslinux_conf=extlinux/extlinux.conf
+boot_targets=fel mmc0 scsi0 usb0 pxe dhcp 
+bootcmd=run ctnand_bootcmd
+bootcmd_dhcp=devtype=dhcp; run boot_net_usb_start; if dhcp ${scriptaddr} ${boot_script_dhcp}; then source ${scriptaddr}; fi;setenv efi_fdtfile ${fdtfile}; if test -z "${fdtfile}" -a -n "${soc}"; then setenv efi_fdtfile ${soc}-${board}${boardver}.dtb; fi; setenv efi_old_vci ${bootp_vci};setenv efi_old_arch ${bootp_arch};setenv bootp_vci PXEClient:Arch:00010:UNDI:003000;setenv bootp_arch 0xa;if dhcp ${kernel_addr_r}; then tftpboot ${fdt_addr_r} dtb/${efi_fdtfile};if fdt addr -q ${fdt_addr_r}; then bootefi ${kernel_addr_r} ${fdt_addr_r}; else bootefi ${kernel_addr_r} ${fdtcontroladdr};fi;fi;setenv bootp_vci ${efi_old_vci};setenv bootp_arch ${efi_old_arch};setenv efi_fdtfile;setenv efi_old_arch;setenv efi_old_vci;
+bootcmd_fel=if test -n ${fel_booted} && test -n ${fel_scriptaddr}; then echo '(FEL boot)'; source ${fel_scriptaddr}; fi
+bootcmd_mmc0=devnum=0; run mmc_boot
+bootcmd_pxe=run boot_net_usb_start; dhcp; if pxe get; then pxe boot; fi
+bootcmd_scsi0=devnum=0; run scsi_boot
+bootcmd_ubifs0=bootubipart=rootfs; bootubivol=rootfs; bootubioff=; run ubifs_boot
+bootcmd_ubifs0alt=if ubi part rootfs && ubifsmount ubi0:rootfs; then devtype=ubi; devnum=ubi0; bootfstype=ubifs; distro_bootpart=rootfs; setenv boot_syslinux_conf extlinux/extlinux-prev.conf; run scan_dev_for_boot; setenv boot_syslinux_conf extlinux/extlinux.conf; run scan_dev_for_boot; ubifsumount; fi
+bootcmd_usb0=devnum=0; run usb_boot
+bootdelay=1
+bootlimit=3
+bootm_size=0xa000000
+console=ttyS0,115200
+cpu=armv7
+ctnand_bootcmd=run ctnand_fs; run ctnand_slots; run ctnand_rescue
+ctnand_fit_addr=0x50000000
+ctnand_fs=setenv boot_targets fel ubifs0; run distro_bootcmd
+ctnand_rescue=echo ctnand: trying removable media and network; setenv boot_targets mmc0 scsi0 usb0 pxe dhcp; run distro_bootcmd
+ctnand_slot_boot=echo ctnand: trying FIT slot ${ctnand_slot}; if nand read ${ctnand_fit_addr} ${ctnand_slot} 0x2000 && fdt addr ${ctnand_fit_addr} && fdt header get ctnand_fit_size totalsize && nand read ${ctnand_fit_addr} ${ctnand_slot} ${ctnand_fit_size}; then bootm ${ctnand_fit_addr}; fi; echo ctnand: FIT slot ${ctnand_slot} failed
+ctnand_slots=setenv bootargs; for ctnand_slot in boot-a boot-b; do run ctnand_slot_boot; done; echo ctnand: no bootable FIT slot
+dfu_alt_info_ram=kernel ram 0x42000000 0x1000000;fdt ram 0x43000000 0x100000;ramdisk ram 0x43400000 0x4000000
+distro_bootcmd=scsi_need_init=; for target in ${boot_targets}; do run bootcmd_${target}; done
+efi_dtb_prefixes=/ /dtb/ /dtb/current/
+fdt_addr_r=0x43000000
+fdtfile=sun7i-a20-cubietruck.dtb
+fdtoverlay_addr_r=0x43300000
+kernel_addr_r=0x42000000
+load_efi_dtb=load ${devtype} ${devnum}:${distro_bootpart} ${fdt_addr_r} ${prefix}${efi_fdtfile}
+loadaddr=0x42000000
+mmc_boot=if mmc dev ${devnum}; then devtype=mmc; run scan_dev_for_boot_part; fi
+mtdids=nand0=sunxi-nand.0
+mtdparts=mtdparts=sunxi-nand.0:8m@0x0(spl)ro,8m@0x800000(uboot)ro,8m@0x1000000(bootenv)ro,48m@0x1800000(boot-a)ro,48m@0x4800000(boot-b)ro,256m@0x7800000(rootfs-pool)ro,7808m@0x17800000(rootfs)ro
+partitions=name=loader1,start=8k,size=32k,uuid=${uuid_gpt_loader1};name=loader2,size=984k,uuid=${uuid_gpt_loader2};name=esp,size=128M,bootable,uuid=${uuid_gpt_esp};name=system,size=-,uuid=${uuid_gpt_system};
+preboot=usb start
+pxefile_addr_r=0x43200000
+ramdisk_addr_r=0x43400000
+scan_dev_for_boot=echo Scanning ${devtype} ${devnum}:${distro_bootpart}...; for prefix in ${boot_prefixes}; do run scan_dev_for_extlinux; run scan_dev_for_scripts; done;run scan_dev_for_efi;
+scan_dev_for_boot_part=part list ${devtype} ${devnum} -bootable devplist; env exists devplist || setenv devplist 1; for distro_bootpart in ${devplist}; do if fstype ${devtype} ${devnum}:${distro_bootpart} bootfstype; then run scan_dev_for_boot; fi; done; setenv devplist
+scan_dev_for_efi=setenv efi_fdtfile ${fdtfile}; if test -z "${fdtfile}" -a -n "${soc}"; then setenv efi_fdtfile ${soc}-${board}${boardver}.dtb; fi; for prefix in ${efi_dtb_prefixes}; do if test -e ${devtype} ${devnum}:${distro_bootpart} ${prefix}${efi_fdtfile}; then run load_efi_dtb; fi;done;run boot_efi_bootmgr;if test -e ${devtype} ${devnum}:${distro_bootpart} efi/boot/bootarm.efi; then echo Found EFI removable media binary efi/boot/bootarm.efi; run boot_efi_binary; echo EFI LOAD FAILED: continuing...; fi; setenv efi_fdtfile
+scan_dev_for_extlinux=if test -e ${devtype} ${devnum}:${distro_bootpart} ${prefix}${boot_syslinux_conf}; then echo Found ${prefix}${boot_syslinux_conf}; run boot_extlinux; echo EXTLINUX FAILED: continuing...; fi
+scan_dev_for_scripts=for script in ${boot_scripts}; do if test -e ${devtype} ${devnum}:${distro_bootpart} ${prefix}${script}; then echo Found U-Boot script ${prefix}${script}; run boot_a_script; echo SCRIPT FAILED: continuing...; fi; done
+scriptaddr=0x43100000
+scsi_boot=run scsi_init; if scsi dev ${devnum}; then devtype=scsi; run scan_dev_for_boot_part; fi
+scsi_init=if ${scsi_need_init}; then scsi_need_init=false; scsi scan; fi
+soc=sunxi
+stderr=serial,vidconsole
+stdin=serial,usbkbd
+stdout=serial,vidconsole
+ubifs_boot=if ubi part ${bootubipart} ${bootubioff} && ubifsmount ubi0:${bootubivol}; then devtype=ubi; devnum=ubi0; bootfstype=ubifs; distro_bootpart=${bootubivol}; run scan_dev_for_boot; ubifsumount; fi
+usb_boot=usb start; if usb dev ${devnum}; then devtype=usb; run scan_dev_for_boot_part; fi
+uuid_gpt_esp=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
+uuid_gpt_system=69dad710-2ce4-4e3c-b16c-21a1d49abed3
