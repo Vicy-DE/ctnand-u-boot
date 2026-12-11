@@ -9,7 +9,9 @@ NAND (SK Hynix H27UCG8T2ATR).
 - U-Boot attaches UBI **read-only**, mounts the root UBIFS and boots Debian's
   own `/boot/extlinux/extlinux.conf`: unmodified Debian kernel, initrd and DTB.
 - If the filesystem cannot be used, U-Boot boots one of two raw,
-  hash-checked FIT slots, and after that removable media or the network.
+  hash-checked FIT slots, the newer one first (by the generation that the
+  Linux tool writes into each FIT), and after that removable media or the
+  network.
 - U-Boot never writes to the NAND.
 
 This is the bootloader part of
@@ -118,10 +120,16 @@ when it could not boot.
    (read-only attach), `ubifsmount ubi0:rootfs` and
    `/boot/extlinux/extlinux.conf` through `sysboot`. `sysboot` tries every
    other label when the default label fails.
-2. **`ctnand_slots`**: `bootargs` is cleared (the FIT's DTB has them). For
-   `boot-a`, then `boot-b`: read the first page, take `totalsize` from the
-   FDT header, read the FIT with bad-block skipping, `bootm`, which checks
-   the sha256 of every image.
+2. **`ctnand_slots`**: `bootargs` is cleared (the FIT's DTB has them).
+   Both slots are read first (`ctnand_slot_load`): the first page, then
+   `totalsize` bytes from the FDT header, with bad-block skipping, boot-a
+   to `ctnand_fit_a` (0x50000000), boot-b to `ctnand_fit_b` (0x54000000).
+   Each gets its generation as the [FIT slot contract](#fit-slot-contract)
+   defines it, 0 if none. The slot with the higher generation is booted
+   first from its RAM with `bootm`, which checks the sha256 of every
+   image; boot-a first on a tie. If that `bootm` returns, the other slot
+   follows, also with generation 0. A slot that could not be read
+   completely is not booted. No slot is read twice.
 3. **`ctnand_rescue`**: SD card, SATA, USB, PXE, DHCP (`distro_bootcmd`).
 
 After that U-Boot stops at the prompt and resets the board after 120 s.
@@ -133,21 +141,28 @@ bad header or a bad data CRC, copy B in block 6.
 |---|---|---|
 | U-Boot copy A erased, without a valid header, or with a page that ECC cannot correct | copy B (SPL) | equivalence/format `E4`, `R2` (the SPL reader on a controller model; not on hardware) |
 | kernel, initrd or DTB of the default label unreadable or missing | next label (`l1`) | sandbox `kernel-l0-unreadable`, `initrd-l0-unreadable`, `dtb-l0-missing` |
-| overlay missing (all labels), or all kernels unreadable | slot A | `overlay-missing`, `both-kernels-unreadable` |
-| `extlinux.conf` missing | slot A | `extlinux-missing` |
-| UBIFS superblock, master nodes or index root unreadable | slot A | `ubifs-*-unreadable` |
-| UBI volume table unreadable, or rootfs erased | slot A | `ubi-vtbl-unreadable`, `rootfs-erased` |
-| power cut on an upper page: the paired lower page is damaged, its good copy is only in mlcguard's pool | slot A | linux-ubifs `cut-u*` |
+| overlay missing (all labels), or all kernels unreadable | newer slot (A in the test images) | `overlay-missing`, `both-kernels-unreadable` |
+| `extlinux.conf` missing | newer slot | `extlinux-missing` |
+| UBIFS superblock, master nodes or index root unreadable | newer slot | `ubifs-*-unreadable` |
+| UBI volume table unreadable, or rootfs erased | newer slot | `ubi-vtbl-unreadable`, `rootfs-erased` |
+| power cut on an upper page: the paired lower page is damaged, its good copy is only in mlcguard's pool | newer slot | linux-ubifs `cut-u*` |
 | power cut on a lower page, or reset without unmount | `l0` (journal replayed in RAM) | linux-ubifs `cut-l*`, `upgrade-unclean` |
-| slot A: hash mismatch, unreadable page, or erased | slot B | `slot-a-hash-mismatch`, `slot-a-unreadable`, `slot-a-erased` |
-| bad block inside slot A | skipped, slot A boots | `rootfs-erased` (block 13 is bad there) |
+| generation of A higher, of B higher, equal; 0xFFFE against 0xFFFF | A; B; A; B | `slots-a-newer`, `slots-b-newer`, `slots-gen-equal`, `slots-gen-max` |
+| newer slot: hash mismatch | the other slot, from RAM | `slot-a-hash-mismatch`, `slots-newest-hash-mismatch` |
+| newer slot: header page or another page uncorrectable, or erased | its generation is 0: the other slot, the unreadable one is not booted | `slot-a-unreadable`, `slot-a-erased`, `slots-newest-header-unreadable`, `slots-newest-page-unreadable` |
+| a slot without a generation (older format), generation 0, 0x10000, or 8 bytes long | counts as 0: the other slot first, then this one | `slots-no-generation-last`, `slots-no-generation-tried`, `slots-gen-zero`, `slots-gen-out-of-range`, `slots-gen-wrong-length` |
+| both slots: hash mismatch, or header unreadable | rescue media | `slots-both-hash-mismatch`, `slots-both-headers-unreadable` |
+| the FITs that ctnand-bootchain slot-sync wrote (A 1, B 2), and A set to 3 | B; A | `tool-fits-b-newer`, `tool-fits-a-newer` (optional, `BOOTCHAIN_FITS`) |
+| bad block inside a slot | skipped | `slots-a-newer` (blocks 13 and 40 are bad there) |
 | ECC bitflips at or above the threshold (30 or more of 40) | data used, nothing written | `bitflips-fs-and-slot`, `bitflips-slot` |
 | nothing bootable | rescue media, prompt, reset after 120 s | `nothing-bootable` (the reset: config check only) |
 | serial noise during the boot | no effect, no menu prompt | `serial-noise` |
-| boot limit reached (P9) | slots first, see below | `altbootcmd-*` |
+| boot limit reached (P9) | slots first, the newer one first, see below | `altbootcmd-*` |
 
 **With the boot counter (variant `ctnand-bc`, P9):** after 3 starts without
-a completed boot, `altbootcmd` runs instead of `bootcmd`: the FIT slots, then
+a completed boot, `altbootcmd` runs instead of `bootcmd`: the FIT slots
+(`ctnand_slots`, so the newer one first: `altbootcmd-slots-first`,
+`altbootcmd-newest-slot`), then
 `extlinux-prev.conf`, then `extlinux.conf`, then the rescue media. The slots
 come first because they do not depend on UBI or UBIFS, which also covers a
 U-Boot that crashes or hangs in filesystem code. Both extlinux files are
@@ -164,16 +179,63 @@ mount about 1 000, a 20 MiB initrd about 4 000.
 |---|---|---|
 | normal boot (`l0`) | 10 130 | 1 |
 | default kernel unreadable, `l1` boots | 17 288 | 1 |
-| filesystem unusable, slot A boots | 5 700 – 8 800 | 1 |
-| slot A bad, slot B boots (no filesystem) | 5 700 – 7 500 | 1 |
-| `altbootcmd`, slot A boots | 1 775 | 0 |
+| filesystem unusable, a slot boots | 7 450 – 10 550 | 1 |
+| the newer slot bad, the other one boots (no filesystem) | 5 680 – 7 450 | 1 |
+| the slot step alone, both slots read, one boots | 3 544 | 0 |
+| `altbootcmd`, a slot boots | 3 547 | 0 |
 | `altbootcmd`, no slot, no `extlinux-prev.conf`, `l0` boots | 10 133 | 1 |
+
+The slot step reads both FITs before it boots either (the generation is
+only defined for a FIT that was read completely, see the contract): two
+header pages plus `totalsize` / 8 KiB pages per slot, 1 771 for each 14.5
+MB test FIT (`slot-reads` checks the exact count). Booting boot-a first,
+as before, read one FIT when boot-a was good, so this costs one more FIT
+on the fallback path: 1 771 pages for these FITs, 6 144 at the 48 MiB
+maximum. Not measured on the board; at 5 to 12 MB/s (Linux read about
+11.5 MB/s from this chip through the BSP driver) that is 1.2 to 3 s for
+14.5 MB and 4 to 10 s for 48 MiB. The normal boot does not read the
+slots.
 
 No path attaches or mounts twice. Two costs remain by design. There is no
 UBI fastmap, because Debian's kernel does not maintain one, so every boot
 scans all blocks. And `sysboot` loads the initrd before the kernel, so a
 label with an unreadable kernel costs a full initrd read first; u-boot-menu's
 rescue labels double that.
+
+## FIT slot contract
+
+The slots are written only by `ctnand-bootchain slot-sync` (cubietruck-nand,
+`ctnand-debian/bootchain`, version 1.1.0). Its README, section "FIT
+generation contract", is the definition; this is what U-Boot relies on and
+how `ctnand_slot_load` and `ctnand_slots` implement it.
+
+| Rule | Contract | U-Boot |
+|---|---|---|
+| Slot | boot-a: blocks 12–35 at 0x01800000, boot-b: blocks 36–59 at 0x04800000, 0x03000000 each; the FIT from the first good block on, bad blocks skipped, `totalsize` bytes | `nand read <ram> boot-a 0x2000`, `fdt header get … totalsize`, `nand read <ram> boot-a <totalsize>`: skip-bad, and it fails if `totalsize` exceeds the good blocks of the partition |
+| Property | `/ctnand,generation` in the root node, exactly 4 bytes, big-endian, 1 to 65535 | `fdt get size` must be 4, `fdt get value` gives `0x%08X`; `itest.s` against `0x00000001` and `0x0000FFFF` as strings, so a value that `fdt get value` would print as a string (some values above 0xFFFF) cannot pass |
+| Generation | N if the magic is there, `totalsize` fits, all of it reads without an uncorrectable page, and the property is valid; else 0 | `ctnand_gen` = `0x00000000` unless all of that holds |
+| Order | higher generation newer; boot-a newer on a tie (also 0 and 0); both tried, also one with 0; the hashes are not part of the order | `test ${ctnand_gen_b} -gt ${ctnand_gen_a}` puts boot-b first; `bootm` checks the hashes; a slot that was not read completely is not booted (its `bootm` could only fail) |
+| Format | data inside the FDT (no `mkimage -E`), a root `description` (FIT), sha256 per image, kernel at 0x42000000, `/chosen/bootargs` in the DTB | as before |
+
+The name of the property is in the FDT strings block, which mkimage puts
+behind all image data, so a FIT has to be read up to its end to find the
+generation; and only a complete read without an uncorrectable page gives
+one. That is why both slots are read whole, each into its own RAM (48 MiB
+each, 0x50000000 and 0x54000000, above the 160 MiB of `bootm_size` where
+`bootm` places kernel, initrd and DTB), and the newer one boots from there.
+An earlier version of this change read only the header page and the
+strings block of each slot (four page reads); it could not tell a slot
+with an uncorrectable page in its middle, which the contract gives
+generation 0, and was replaced.
+
+`tests/sandbox/mkimages.py` builds the slot FITs with the ITS of the
+tool's `fit.py`. With `BOOTCHAIN` set to the tool's `ctnand-bootchain`
+directory it builds each of them with `fit.build()` as well and requires
+the same bytes, and requires `fit.generation()`, the tool's reading of the
+contract, to give the generation the scenario expects U-Boot to find. With
+`BOOTCHAIN_FITS` (default `<bootchain>/work/qemu/results`) the two FITs
+that slot-sync wrote in the tool's QEMU test become the scenarios
+`tool-fits-*`; without them these two are reported as skipped.
 
 ## Flash layout (`ctnand-mlc-1`)
 
@@ -282,7 +344,9 @@ symbols silently.
   Without a table (a board still in the vendor format) the RAM table starts
   empty and the OOB markers are not scanned.
 - No stored environment, and no script of the default environment contains
-  a write command (`check-static.py` searches for all of them).
+  a write command (`check-static.py` searches for all of them). Every
+  command of the ctnand scripts is on a read-only list: `nand` only `read`,
+  `fdt` only `addr`, `header get` and `get`, `ubi` only `part`.
 - Still possible by hand at the prompt: `nand erase`, `nand write`,
   `nand scrub`, `nand markbad` on the whole chip, which ignore partition
   flags. Flashing is done from Linux.
@@ -302,7 +366,8 @@ network.
 Any input can be replaced: `TARBALL`, `P6` and `LAYOUT` for the build
 (`./build.sh --help` lists these and `OUT`, `WORK`, `CROSS_COMPILE`, `JOBS`,
 `SOURCE_DATE_EPOCH`, `KEEP_BUILD`), and `LAYOUT_JSON`, `DTBO`, `VMLINUZ`,
-`DTB`, `MKFS_UBIFS`, `UBINIZE`, `QEMU_RIG` for the tests (`tests/inputs.py`).
+`DTB`, `MKFS_UBIFS`, `UBINIZE`, `QEMU_RIG`, and the optional `BOOTCHAIN`
+and `BOOTCHAIN_FITS` for the tests (`tests/inputs.py`).
 A `P6` path that does not exist builds without read-retry.
 
 The hashes of all inputs go into `MANIFEST` and into the version string.
@@ -328,9 +393,9 @@ after `make fetch`.
 | build | six variants; every fragment line in `.config`; size limits | PASS |
 | `check-reproducible.sh` | second build in another directory | PASS, 8 outputs identical |
 | `check-patches.sh` | U-Boot's `checkpatch.pl` on every patch | PASS, 20 patches |
-| `check-static.py` | partitions against `layout.json`, all `ro`, bad-block table blocks uncovered; config assertions; boot order and fallbacks of the default environment, no write command in it; U-Boot's DTB; image headers, CRCs and sizes; the SPL's SRAM stack margin (at least 512 B); every patch in a series, authorship, SPDX tags; `MANIFEST` hashes; license | PASS, 433 checks |
+| `check-static.py` | partitions against `layout.json`, all `ro`, bad-block table blocks uncovered; config assertions; boot order and fallbacks of the default environment, the slot order of the FIT slot contract, every command of the ctnand scripts read-only and built in, no write command in it; the default environment against that of d580237 (`tests/env-baseline/`), every difference explained; U-Boot's DTB; image headers, CRCs and sizes; the SPL's SRAM stack margin (at least 512 B); every patch in a series, authorship, SPDX tags; `MANIFEST` hashes; license | PASS, 469 checks |
 | `check-warnings.py` | every compiler warning also occurs in the unpatched tree with the same config; none in files the patches touch in the sandbox build | PASS, 0 new |
-| `tests/sandbox/` | the U-Boot sandbox with the base series, running the unchanged default environment of the ARM build on an emulated NAND with the chip's ID and geometry (8 GiB sparse image). UBIFS from Debian's `mkfs.ubifs` 2.3.0 with zstd; a real Debian armmp zImage, the Cubietruck DTB and the ctnand overlay; FIT slots made with the tree's `mkimage` | PASS, 29 of 29 scenarios |
+| `tests/sandbox/` | the U-Boot sandbox with the base series, running the unchanged default environment of the ARM build on an emulated NAND with the chip's ID and geometry (8 GiB sparse image). UBIFS from Debian's `mkfs.ubifs` 2.3.0 with zstd; a real Debian armmp zImage, the Cubietruck DTB and the ctnand overlay; FIT slots in the format of ctnand-bootchain made with the tree's `mkimage` (and with the tool's `fit.py` when `BOOTCHAIN` is set: same bytes, same generation) | PASS, 47 of 47 scenarios (45 without the tool's QEMU FITs, 2 skipped) |
 | `tests/linux-ubifs/` | QEMU: Debian's 6.12 kernel writes the root UBIFS through mlcguard on a simulated MLC NAND (3904 blocks): clean install, upgrade followed by a reset, and power cuts at 5 upper-page and 5 lower-page positions of the upgrade (the last upper-page position lies after its end). Each flash image is then booted by this U-Boot | PASS, 12 of 12 |
 | `tests/equivalence/format/` | the drivers' own code (SPL reader with P14, U-Boot, Linux 6.12, the BSP driver, the image builder) on one register-level model of the NAND controller: can the boot ROM, the SPL, U-Boot and Linux read what the new stack writes; ECC limits; the SPL's fallback to copy B | PASS: 28 rows, 0 FAIL (3 differ from the BSP format without effect) |
 | `tests/equivalence/hwinit/` | configuration, device tree and machine code of the SPL and U-Boot against the U-Boot that boots the boards today, function by function | PASS: no unexpected difference; DRAM, clock, PMIC, UART and pinmux code identical |
@@ -388,15 +453,19 @@ This U-Boot relies on the following, which the installed system must provide.
   an `fdt` line, and a missing `fdt` file fails the label even without P10.
   With `fdtdir`, P10 gives the same result. The overlay is expected at
   `/boot/dtbo/ctnand.dtbo` (`fdtoverlays`).
-- **FIT slot format**: one FIT per slot, written raw from the start of
-  `boot-a` or `boot-b`, with the data inside the FDT (no `mkimage -E`),
-  because U-Boot takes the size from the FDT header. sha256 for kernel,
-  ramdisk and FDT; U-Boot would also accept a FIT without hashes. Kernel
-  load and entry address 0x42000000. At most 48 MiB minus bad blocks.
-  `/chosen/bootargs` in the DTB, since U-Boot clears `bootargs`; a marker
-  such as `ctnand.src=slot-a` there lets Linux see that it was started from
-  a slot. Slot A must always hold a kernel and initramfs that can mount the
-  root through mlcguard (finding 4). Reference: `tests/bench/make-fit.sh`.
+- **FIT slots**: as in the [FIT slot contract](#fit-slot-contract), written
+  by `ctnand-bootchain slot-sync`: one FIT per slot from the first good
+  block of `boot-a` or `boot-b`, with the data inside the FDT (no
+  `mkimage -E`), because U-Boot takes the size from the FDT header; sha256
+  for kernel, ramdisk and FDT; kernel load and entry address 0x42000000;
+  at most 48 MiB minus bad blocks; `/ctnand,generation` 1 to 65535, the
+  slot written last with the higher one. `/chosen/bootargs` in the DTB,
+  since U-Boot clears `bootargs`; a marker such as `ctnand.src=slot-a`
+  there lets Linux see that it was started from a slot. The newer slot
+  must always hold a kernel and initramfs that can mount the root through
+  mlcguard (finding 4). `tests/bench/make-fit.sh` makes a FIT without a
+  generation, for bench test T6 from RAM; in a slot it would count as
+  generation 0.
 - **Boot counter reset (P9, `ctnand-bc` only)**: once the boot is complete,
   write 0 to AXP209 register 0x04: `i2cset -f -y 0 0x34 0x04 0`. Otherwise
   the fourth start runs `altbootcmd`. Also needed: `extlinux-prev.conf` for
@@ -421,7 +490,7 @@ This U-Boot relies on the following, which the installed system must provide.
    controller. Only `fdt` fails the label in stock 2023.01.
 4. **Paired-page damage reaches U-Boot.** After a power cut on an upper
    page, U-Boot finds the damaged lower page in the journal and the mount
-   fails. The board boots slot A until Linux has repaired the block through
+   fails. The board boots the newer slot until Linux has repaired the block through
    mlcguard. A read-only reader for mlcguard's log in U-Boot would avoid
    these slot boots.
 5. **SPL raw images must be off for P2**, or an erased copy is started.
@@ -446,6 +515,14 @@ This U-Boot relies on the following, which the installed system must provide.
 11. **The SPL's stack sits above its image** until DRAM is up. P2 and P14
     cut the static margin from 2332 B to 784 B; `check-static.py` now fails
     below 512 B.
+12. **The slot order needs whole FITs.** The generation's value sits in
+    the first page of a FIT, but its property name sits in the FDT strings
+    block, which mkimage puts behind all image data, and the contract
+    gives a slot a generation only if all of its FIT reads cleanly. So
+    U-Boot reads both slots before it boots one. 2023.01's `fdt get value`
+    prints a 4-byte value as a string when its bytes look like one, which
+    is why the contract caps the generation at 65535 and U-Boot compares
+    the bounds as fixed-width strings (`itest.s`).
 
 ## Changing a patch
 
