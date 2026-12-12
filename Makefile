@@ -2,7 +2,10 @@
 #
 # Shortcuts; the work is done by fetch.sh, build.sh and the scripts in tests/.
 
-.PHONY: all fetch build test equivalence rig clean distclean help
+.PHONY: all fetch build test equivalence rig tiny clean distclean help
+
+# the address that tiny.scr pings: the bench PC (placeholder: TEST-NET-1)
+BEACON_IP ?= 192.0.2.1
 
 all: build
 
@@ -12,6 +15,7 @@ help:
 	@echo "make test         fetch + build everything + all off-hardware tests (tests/run-all.sh --help)"
 	@echo "make equivalence  fetch + build ctnand + the two equivalence tests only (tests/equivalence/README.md)"
 	@echo "make rig          fetch and build the QEMU rig of the linux-ubifs test (tests/linux-ubifs/get-rig.sh --help)"
+	@echo "make tiny BEACON_IP=<PC-IP>   out/tiny.scr, the FEL test script of LED-CODES.md, pinging <PC-IP>"
 	@echo "make clean        remove build/, out/ and tests/work/"
 	@echo "make distclean    clean + remove dl/"
 
@@ -31,6 +35,10 @@ equivalence: fetch
 
 rig:
 	tests/linux-ubifs/get-rig.sh
+
+tiny:
+	mkdir -p out
+	tests/bench/mk-tiny.sh $(BEACON_IP) out/tiny.scr
 
 clean:
 	rm -rf build out tests/work

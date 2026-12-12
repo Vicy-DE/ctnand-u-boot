@@ -86,7 +86,7 @@ and the rescue targets. Their `dhcp` is the first network traffic.
 
 The SPL of each is the one of `ctnand-rr-bc` (`-nobc`: the one of
 `ctnand-rr`), byte for byte apart from the version string. Each `out/`
-directory also holds `tiny.scr`.
+directory also holds a `tiny.scr` (see below).
 
 What to run next:
 
@@ -124,19 +124,26 @@ touch it. A dark run that left 0x04 unchanged stopped before stage 14.
 
 ## Quick test: U-Boot only, `tiny.scr`
 
-Board in FEL, then:
+Make the script for your bench once, with the address of the PC that
+watches the LAN (`<PC-IP>`):
+
+```
+make tiny BEACON_IP=<PC-IP>        # out/tiny.scr
+```
+
+(or `tests/bench/mk-tiny.sh <PC-IP> <file>`; `BEACON_IP=<PC-IP> ./build.sh
+...` puts it into the `out/` directories of the debug variants, which
+otherwise hold one with the placeholder 192.0.2.1). Board in FEL, then:
 
 ```
 sunxi-fel -v -p uboot out/ctnand-rr-bc-dbg/u-boot-sunxi-with-spl.bin \
-    write 0x43100000 out/ctnand-rr-bc-dbg/tiny.scr
+    write 0x43100000 out/tiny.scr
 ```
 
-`tiny.scr` (source `tests/bench/tiny.cmd`, made by `build.sh` with
-`mkimage -T script`):
+`tiny.scr` (source `tests/bench/tiny.cmd`, `mkimage -T script`):
 
 1. switches all four LEDs on;
-2. `dhcp`, then `ping 192.0.2.1` (the bench PC): DHCP DISCOVER and an ARP
-   request on the LAN;
+2. `dhcp`, then `ping <PC-IP>`: DHCP DISCOVER and an ARP request on the LAN;
 3. `fastboot usb 0`: the PC sees USB device `1f3a:1010` on the OTG port;
    `fastboot devices`, `fastboot getvar version-bootloader` (the U-Boot
    version), `fastboot reboot` (resets the board);

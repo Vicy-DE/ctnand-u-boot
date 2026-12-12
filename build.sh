@@ -35,6 +35,8 @@ Environment:
                      patch) after a successful build
   CTNAND_BUILD_ID    replaces the hash of the inputs in the version string;
                      only for comparing the binaries of two patch sets
+  BEACON_IP          address that tiny.scr of the debug variants pings
+                     (the bench PC; tests/bench/mk-tiny.sh)  [192.0.2.1]
 EOT
 }
 
@@ -334,8 +336,8 @@ build_variant() { # variant jobs
 		collect_arm "$src" "$out" "$binman"
 		if is_debug "$v"; then
 			# the FEL test script of LED-CODES.md, made with this tree's mkimage
-			"$src/tools/mkimage" -A arm -O linux -T script -C none -n "ctnand tiny.scr" \
-				-d "$HERE/tests/bench/tiny.cmd" "$out/tiny.scr" >/dev/null
+			MKIMAGE="$src/tools/mkimage" "$HERE/tests/bench/mk-tiny.sh" \
+				"${BEACON_IP:-192.0.2.1}" "$out/tiny.scr"
 		fi ;;
 	esac
 	manifest "$v" "$src" "$out" "$id" "$with_p6"

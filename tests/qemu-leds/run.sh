@@ -43,7 +43,8 @@ rm -rf "$W"
 mkdir -p "$W"
 
 # --- build: the debug variant, kept tree, then the same tree without LPAE ----
-KEEP_BUILD=1 OUT="$W/out" WORK="$W/build" "$UB/build.sh" "$V" > "$W/build.log" 2>&1 \
+# tiny.scr with the placeholder address, whatever BEACON_IP is set to here
+BEACON_IP=192.0.2.1 KEEP_BUILD=1 OUT="$W/out" WORK="$W/build" "$UB/build.sh" "$V" > "$W/build.log" 2>&1 \
 	|| fail "build of $V, see $W/build.log"
 T=$W/build/$V
 if [ -f "$UB/out/$V/u-boot-sunxi-with-spl.bin" ]; then
@@ -61,6 +62,16 @@ d=$(diff "$W/config.board" "$T/.config" | grep '^[<>]' | sort)
 [ "$d" = "$(printf '%s\n%s' '< CONFIG_ARMV7_LPAE=y' '> # CONFIG_ARMV7_LPAE is not set')" ] \
 	|| fail "the QEMU build differs in more than ARMV7_LPAE: $d"
 echo "PASS  QEMU build = board build with only CONFIG_ARMV7_LPAE off"
+
+# mk-tiny.sh: the given address replaces the placeholder; a malformed one is refused
+MKIMAGE="$T/tools/mkimage" "$UB/tests/bench/mk-tiny.sh" 198.51.100.7 "$W/tiny-test.scr" \
+	|| fail "mk-tiny.sh 198.51.100.7"
+grep -aq "setenv beacon_ip 198.51.100.7" "$W/tiny-test.scr" && ! grep -aq "192.0.2.1" "$W/tiny-test.scr" \
+	&& "$T/tools/mkimage" -l "$W/tiny-test.scr" | grep -q "Script" \
+	|| fail "mk-tiny.sh: tiny-test.scr is not a script image pinging 198.51.100.7"
+! MKIMAGE="$T/tools/mkimage" "$UB/tests/bench/mk-tiny.sh" 300.1.2.3 "$W/bad.scr" 2>/dev/null \
+	|| fail "mk-tiny.sh accepted 300.1.2.3"
+echo "PASS  mk-tiny.sh: script image with the given address, a malformed one refused"
 
 # --- inputs: FEL-style SPL header, scripts ------------------------------------
 python3 - "$W/out/$V/sunxi-spl.bin" "$W/splhdr.bin" <<'EOF'
