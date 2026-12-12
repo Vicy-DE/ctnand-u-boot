@@ -20,10 +20,11 @@ build 69423bad380f89a0916636e89e6dcbd2e4512d584308d922d1039d1e4331950f u-boot-20
 # P6, Hynix read-retry: github.com/Vicy-DE/ctnand-readretry, commit ea84fc16b7e2
 build 51c3c8d68fdced7f1b9c7af10085da4ab2c513501fb56952cb272d8040e78669 ctnand-readretry/P6-hynix-h27ucg8t2atr-read-retry.patch https://raw.githubusercontent.com/Vicy-DE/ctnand-readretry/ea84fc16b7e2f3cacf3101d7c2b9c6881e45c1e2/uboot/P6-hynix-h27ucg8t2atr-read-retry.patch
 
-# Flash layout and DT overlay: github.com/Vicy-DE/ctnand-dt, commit 8d6e0403245d
-build 60ec265d420e9ae8ee8f54b1f63f43cddcbe6ae0e6f44f49b580f66a21c8fdfd ctnand-dt/generated/uboot-mtdparts.config https://raw.githubusercontent.com/Vicy-DE/ctnand-dt/8d6e0403245deec67fd2c91503bce5c5629814fe/generated/uboot-mtdparts.config
-test 8902c3f38aee1af89e38837687c563c7bcdb9cb0ea38f716c5dd3a16786ca987 ctnand-dt/layout.json https://raw.githubusercontent.com/Vicy-DE/ctnand-dt/8d6e0403245deec67fd2c91503bce5c5629814fe/layout.json
-test 43762bbcb28e978c5958e583c6f45322a724b1ec5b20e17315d36043c4bb9a38 ctnand-dt/ctnand.dtbo https://raw.githubusercontent.com/Vicy-DE/ctnand-dt/8d6e0403245deec67fd2c91503bce5c5629814fe/ctnand.dtbo
+# Flash layout and DT overlay: github.com/Vicy-DE/ctnand-dt, commit 8b026151bd1c
+# (layout.json with mlcguard unit_pages; the other two files as at 8d6e0403245d)
+build 60ec265d420e9ae8ee8f54b1f63f43cddcbe6ae0e6f44f49b580f66a21c8fdfd ctnand-dt/generated/uboot-mtdparts.config https://raw.githubusercontent.com/Vicy-DE/ctnand-dt/8b026151bd1cfa2623b4ebf7a7c3734d6712aa58/generated/uboot-mtdparts.config
+test b57fdd43b7c1059a8c161a545371f4732f601558c02cc267183624345e34aa42 ctnand-dt/layout.json https://raw.githubusercontent.com/Vicy-DE/ctnand-dt/8b026151bd1cfa2623b4ebf7a7c3734d6712aa58/layout.json
+test 43762bbcb28e978c5958e583c6f45322a724b1ec5b20e17315d36043c4bb9a38 ctnand-dt/ctnand.dtbo https://raw.githubusercontent.com/Vicy-DE/ctnand-dt/8b026151bd1cfa2623b4ebf7a7c3734d6712aa58/ctnand.dtbo
 
 # Debian 13: the armmp kernel (zImage and Cubietruck DTB for the test images)
 # and mkfs.ubifs/ubinize 2.3.0 as amd64 builds (run on the build host)

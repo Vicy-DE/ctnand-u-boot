@@ -18,11 +18,15 @@ Builds every variant, then runs every off-hardware test:
   static        layout, configuration, default environment, DTB, images,
                 patch and license hygiene
   warnings      no compiler warning that the unpatched tree does not have
-  sandbox       boot-flow scenarios in the U-Boot sandbox on an emulated NAND
+  sandbox       boot-flow scenarios in the U-Boot sandbox on an emulated NAND,
+                UBI with the board's 2-page minimum I/O unit
   sandbox-rr-bc the same scenarios on the sandbox with P6 and P9, with the
                 environment of the shipped variant ctnand-rr-bc
+  sandbox-io1   the same scenarios with a 1-page minimum I/O unit (images
+                in tests/work/io1, build sandbox-io1)
   bootcount     the P9 boot counter across simulated resets (with P6), FEL
-  linux-ubifs   a root UBIFS written by Linux in QEMU, read by U-Boot; needs
+  linux-ubifs   a root UBIFS written by Linux in QEMU through mlcguard with
+                2-page and with 1-page write units, read by U-Boot; needs
                 qemu-system-arm and the ctnand QEMU rig ("make rig", or
                 $QEMU_RIG), skipped without them
   equiv-format  on-flash page format: the drivers' own code on a model of
@@ -100,6 +104,8 @@ step warnings python3 tests/check-warnings.py
 step sandbox-images python3 tests/sandbox/mkimages.py
 step sandbox python3 tests/sandbox/run.py
 step sandbox-rr-bc python3 tests/sandbox/run.py --variant rr-bc
+step sandbox-io1 sh -c 'python3 tests/sandbox/mkimages.py --min-io-pages 1 "$1" &&
+	python3 tests/sandbox/run.py --variant io1' sh "${TEST_WORK:-tests/work}/io1"
 step bootcount python3 tests/sandbox/bootcount.py
 if [ "$QEMU" = 1 ]; then
 	step linux-ubifs python3 tests/linux-ubifs/linux_ubifs.py

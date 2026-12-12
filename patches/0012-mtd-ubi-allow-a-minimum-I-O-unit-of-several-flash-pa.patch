@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Sat, 12 Dec 2026 20:00:00 +0100
+Subject: [PATCH] mtd: ubi: allow a minimum I/O unit of several flash pages
+
+UBI takes its minimum I/O unit from the page size of the MTD device it
+attaches. When Linux writes the UBI through a layer whose page is a
+group of flash pages, the unit is larger than U-Boot's page, and U-Boot
+looks for the VID header and the data at other offsets than Linux put
+them.
+
+This is the case on the Cubietruck's SK Hynix H27UCG8T2ATR-BC: the chip
+pairs its pages as couples (2j, 2j+1), the two halves of a word line,
+and the first page of an upper couple cannot be read at the default
+read level until the second one is programmed. Linux therefore drives
+the NAND through mlcguard with unit_pages=2, which presents 16384-byte
+pages (two 8192-byte flash pages) and programs a couple as a whole. UBI
+there has a 16384-byte minimum I/O unit: EC header at 0, VID header at
+16384, data from 32768, and the UBIFS superblock records 16384 as well.
+U-Boot attaches the raw partition below it with 8192-byte pages and
+fails at the first PEB:
+
+  ubi0 error: validate_ec_hdr: bad VID header offset 16384, expected 8192
+
+Add CONFIG_MTD_UBI_MIN_IO_PAGES, the minimum I/O unit in pages of the
+MTD device (1, 2, 4 or 8; default 1, which leaves the code as before).
+With a value above 1 io_init() uses the same geometry as UBI on such a
+layer in Linux: minimum I/O unit, header unit and maximum write size are
+all one group, since the layer has no sub-pages and its write buffer is
+one group. The data offset, the LEB size and the minimum I/O unit that
+UBIFS checks against its superblock then match what Linux wrote.
+
+With a value above 1 the UBI device is always attached read-only, also
+on a writable partition: a write from U-Boot would go around the layer
+that Linux writes through, and on MLC NAND around the protection of the
+paired pages it provides.
+
+The read of a VID header covers its aligned size, which is now two
+pages; the next patch reads only the header itself, as Linux does.
+---
+ drivers/mtd/ubi/Kconfig | 22 ++++++++++++++++++++++
+ drivers/mtd/ubi/build.c | 25 +++++++++++++++++++++++--
+ 2 files changed, 45 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/mtd/ubi/Kconfig b/drivers/mtd/ubi/Kconfig
+index 67a3cf1d7a50ca003d109e4a9309b7e304c994a3..ab7cd432694e414af6b490a8d19e9ce342846ce3 100644
+--- a/drivers/mtd/ubi/Kconfig
++++ b/drivers/mtd/ubi/Kconfig
+@@ -37,6 +37,28 @@ config MTD_UBI_WL_THRESHOLD
+ 	  life-cycle less than 10000, the threshold should be lessened (e.g.,
+ 	  to 128 or 256, although it does not have to be power of 2).
+ 
++config MTD_UBI_MIN_IO_PAGES
++	int "Flash pages per minimum I/O unit"
++	default 1
++	range 1 8
++	help
++	  The minimum I/O unit of UBI in pages of the MTD device: 1, 2, 4
++	  or 8. It must be the unit the UBI was formatted with: the
++	  "min./max. I/O unit sizes" that Linux prints when it attaches the
++	  UBI, divided by the page size of the MTD partition that U-Boot
++	  attaches.
++
++	  1 is the page of the device, as in Linux without a layer in
++	  between. Use 2 for a UBI that Linux writes through a layer whose
++	  page is a group of two flash pages, for example mlcguard with
++	  unit_pages=2 on an MLC NAND that programs the two pages of a word
++	  line together: the VID header is then at the second unit and the
++	  data at the third, and the UBIFS on it has the same minimum I/O
++	  unit.
++
++	  A value above 1 attaches every UBI device read-only: a write
++	  would bypass that layer.
++
+ config MTD_UBI_BEB_LIMIT
+ 	int "Maximum expected bad eraseblock count per 1024 eraseblocks"
+ 	default 20
+diff --git a/drivers/mtd/ubi/build.c b/drivers/mtd/ubi/build.c
+index e2bd32697eaa073c86cc75953ac42deee63af70a..ce945f868c0e90f5d3251460d982cb404441c2e1 100644
+--- a/drivers/mtd/ubi/build.c
++++ b/drivers/mtd/ubi/build.c
+@@ -689,8 +689,21 @@ static int io_init(struct ubi_device *ubi, int max_beb_per1024)
+ 		ubi->nor_flash = 1;
+ 	}
+ 
+-	ubi->min_io_size = ubi->mtd->writesize;
+-	ubi->hdrs_min_io_size = ubi->mtd->writesize >> ubi->mtd->subpage_sft;
++	/*
++	 * The minimum I/O unit is CONFIG_MTD_UBI_MIN_IO_PAGES pages. A UBI
++	 * that Linux writes through a layer whose page is a group of flash
++	 * pages (for MLC NAND that programs the pages of a word line
++	 * together) has its headers and data on group boundaries. Such a
++	 * layer has no sub-pages, and its write buffer is one group.
++	 */
++	BUILD_BUG_ON(CONFIG_MTD_UBI_MIN_IO_PAGES &
++		     (CONFIG_MTD_UBI_MIN_IO_PAGES - 1));
++	ubi->min_io_size = ubi->mtd->writesize * CONFIG_MTD_UBI_MIN_IO_PAGES;
++	if (CONFIG_MTD_UBI_MIN_IO_PAGES > 1)
++		ubi->hdrs_min_io_size = ubi->min_io_size;
++	else
++		ubi->hdrs_min_io_size = ubi->mtd->writesize >>
++					ubi->mtd->subpage_sft;
+ 
+ 	/*
+ 	 * Make sure minimal I/O unit is power of 2. Note, there is no
+@@ -708,6 +721,8 @@ static int io_init(struct ubi_device *ubi, int max_beb_per1024)
+ 	ubi_assert(ubi->min_io_size % ubi->hdrs_min_io_size == 0);
+ 
+ 	ubi->max_write_size = ubi->mtd->writebufsize;
++	if (CONFIG_MTD_UBI_MIN_IO_PAGES > 1)
++		ubi->max_write_size = ubi->min_io_size;
+ 	/*
+ 	 * Maximum write size has to be greater or equivalent to min. I/O
+ 	 * size, and be multiple of min. I/O size.
+@@ -794,6 +809,12 @@ static int io_init(struct ubi_device *ubi, int max_beb_per1024)
+ 		ubi->ro_mode = 1;
+ 	}
+ 
++	if (CONFIG_MTD_UBI_MIN_IO_PAGES > 1 && !ubi->ro_mode) {
++		ubi_msg(ubi, "min. I/O unit of %d flash pages, attach in read-only mode",
++			CONFIG_MTD_UBI_MIN_IO_PAGES);
++		ubi->ro_mode = 1;
++	}
++
+ 	/*
+ 	 * Note, ideally, we have to initialize @ubi->bad_peb_count here. But
+ 	 * unfortunately, MTD does not provide this information. We should loop

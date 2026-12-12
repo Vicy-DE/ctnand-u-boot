@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Sat, 12 Dec 2026 20:30:00 +0100
+Subject: [PATCH] ubi: only read the VID header itself, not its whole I/O unit
+
+ubi_io_read_vid_hdr() reads vid_hdr_alsize bytes, the VID header
+aligned up to the header I/O unit, although only vid_hdr_shift plus
+the 64 bytes of the header are used. Attaching reads the EC header of
+every PEB (64 bytes) and the VID header of every PEB that holds data.
+
+With a minimum I/O unit of two flash pages (CONFIG_MTD_UBI_MIN_IO_PAGES
+=2) the aligned size is two pages, and every VID header costs a second
+page read that brings nothing: on the Cubietruck's 3 904-PEB root
+partition up to 3 900 page reads of 8 KiB per boot. A NAND driver with
+sub-page reads (sunxi_nand) reads only the first ECC step of the page
+for the 64 bytes, as it already does for the EC header.
+
+Backport of the Linux commit by Sascha Hauer, released in v4.8 and not
+in U-Boot (v2025.04 still reads the whole unit):
+
+  commit 8a8e8d2fdbab ("ubi: Only read necessary size when reading the
+  VID header")
+---
+ drivers/mtd/ubi/io.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/mtd/ubi/io.c b/drivers/mtd/ubi/io.c
+index 14be95b74bc4b1c72d71a702ac43938d6a94e080..9192be0d14ed0b1a9b7890d2981aebdff633a4c7 100644
+--- a/drivers/mtd/ubi/io.c
++++ b/drivers/mtd/ubi/io.c
+@@ -997,7 +997,7 @@ int ubi_io_read_vid_hdr(struct ubi_device *ubi, int pnum,
+ 
+ 	p = (char *)vid_hdr - ubi->vid_hdr_shift;
+ 	read_err = ubi_io_read(ubi, p, pnum, ubi->vid_hdr_aloffset,
+-			  ubi->vid_hdr_alsize);
++			  ubi->vid_hdr_shift + UBI_VID_HDR_SIZE);
+ 	if (read_err && read_err != UBI_IO_BITFLIPS && !mtd_is_eccerr(read_err))
+ 		return read_err;
+ 

@@ -26,12 +26,20 @@ image between its first and its last "ctsim" line. A scenario whose
 image mkimages.py did not build (tool-* without the FITs of
 ctnand-bootchain) is skipped.
 
-Usage: run.py [-j N] [--env-out DIR] [--variant rr-bc] [scenario...]
+The images have the board's UBI minimum I/O unit (mkimages.py: 16384
+bytes, two NAND pages, as Linux writes the UBI through mlcguard), and the
+sandbox build has the same (P15, CONFIG_MTD_UBI_MIN_IO_PAGES=2). The
+variant io1 runs every scenario with a 1-page unit on both sides instead.
+
+Usage: run.py [-j N] [--env-out DIR] [--variant rr-bc|io1] [scenario...]
   --env-out DIR   take <variant>/u-boot-initial-env from DIR instead of out/
                   (to run the scenarios with the environment of another build)
   --variant rr-bc the shipped combination: the sandbox-rr-bc build (P6 and
                   P9 compiled in) and the environment of ctnand-rr-bc for
                   every scenario; logs in runs-rr-bc/
+  --variant io1   the 1-page UBI minimum I/O unit: the sandbox-io1 build on
+                  the images of "mkimages.py --min-io-pages 1 <work>/io1";
+                  facts, logs and results in <work>/io1/
 """
 
 import argparse
@@ -74,10 +82,15 @@ BOOT = "run ctnand_bootcmd"
 # that the step ran; "ctsim" then prints the counters (no boot does it).
 NO_NET_WAIT = "setenv bootpretryperiod 1000; "
 ATTACH = "ubi0: attaching mtd"
+# the attach used the unit of the image set (facts.json: min_io)
+UNIT_LINES = ["min./max. I/O unit sizes: %(min_io)d/%(min_io)d, sub-page size %(min_io)d",
+              "VID header offset: %(min_io)d (aligned %(min_io)d), data offset: %(data_offset)d"]
+# rootfs without "ro": U-Boot attaches it read-only all the same [P15]
+WRITABLE_ROOTFS = "setenv mtdparts mtdparts=sunxi-nand.0:7808m@0x17800000(rootfs); "
 SCENARIOS = {
     # --- primary path ---------------------------------------------------------------
     "normal": ("good", {}, "ctnand", BOOT, "l0",
-               ["attach in read-only mode", "Retrieving file: /boot/extlinux/extlinux.conf"],
+               ["attach in read-only mode", "Retrieving file: /boot/extlinux/extlinux.conf"] + UNIT_LINES,
                ["Enter choice"]),
     # extlinux.conf has "menu title" + "prompt 0" (u-boot-menu): no menu prompt [P12]
     "serial-noise": ("good", {}, "ctnand", BOOT, "l0", [], ["Enter choice", "x not found"]),
@@ -106,6 +119,12 @@ SCENARIOS = {
                             "ctnand", BOOT, "slot-a", [], []),
     "rootfs-erased": ("nofs", {}, "ctnand", BOOT, "slot-a",
                       ["Skipping bad block 0x01a00000"], []),
+    # a UBI of the other minimum I/O unit (on the board: the U-Boot without
+    # P15 on the UBI that mlcguard writes): the attach fails at the first PEB
+    "ubi-min-io-mismatch": ("other-min-io", {}, "ctnand", BOOT, "slot-a",
+                            ["bad VID header offset %(other_min_io)d, expected %(min_io)d",
+                             "validation failed for PEB 0", (ATTACH, 1)],
+                            ["Retrieving file", "ubi0: attached mtd"]),
     # --- FIT slots ----------------------------------------------------------------
     "slot-a-hash-mismatch": ("nofs-slota-bad", {}, "ctnand", BOOT, "slot-b",
                              ["ctnand: FIT slot order boot-a boot-b", "ctnand: FIT slot boot-a failed"], []),
@@ -234,6 +253,16 @@ SCENARIOS = {
                                     NO_NET_WAIT + "run altbootcmd; ctsim", None,
                                     ["ctnand: no bootable FIT slot",
                                      "ctnand: trying removable media and network", (ATTACH, 1)], []),
+    # --- a writable rootfs partition: P15 attaches it read-only all the same. The
+    # auto-resize flag of the image (a volume-table write on a read-write attach)
+    # and the write commands stop in UBI: no program or erase reaches the NAND ---
+    "ubi-writable-partition": ("good", {}, "ctnand",
+                               WRITABLE_ROOTFS + "ubi part rootfs; ubifsmount ubi0:rootfs; ubifsls /boot; "
+                               "ubifsumount; ubi write 0x30000000 rootfs 0x2000; ubi remove rootfs; ctsim", None,
+                               ["min. I/O unit of %(pages)d flash pages, attach in read-only mode",
+                                "vmlinuz-6.12.121+deb13-armmp", "Cannot start volume update",
+                                "It's read-only mode", "refused_writes=0"] + UNIT_LINES,
+                               ["write-protected"]),
     # --- UBIFS content: zstd nodes from Debian's mkfs.ubifs ------------------------------
     "zstd-file-read": ("good", {}, "ctnand",
                        "ubi part rootfs; ubifsmount ubi0:rootfs; ubifsls /boot; "
@@ -247,6 +276,10 @@ SCENARIOS = {
 # the facts.json key of its image ("ctsim-boot" prints the counters too)
 READ_EXACT = {"slot-reads": "slot_read_pages"}
 
+# scenarios that need a minimum I/O unit of more than one page (P15's
+# read-only attach of a writable partition): skipped by the io1 variant
+MULTI_PAGE_ONLY = {"ubi-writable-partition"}
+
 
 def resolve(facts, image, spec):
     if isinstance(spec, int):
@@ -256,10 +289,12 @@ def resolve(facts, image, spec):
     return v[idx] if idx is not None else v
 
 
-def run_sandbox(d, image, faults, env, cmds, timeout, console_in=None):
+def run_sandbox(d, image, faults, env, cmds, timeout, console_in=None, sandbox=None):
     """Boot the sandbox on `image` (via a symlink in run dir d, so that runs
     can share an image) with a resolved fault dict; return the console log.
-    console_in: bytes arriving on the serial console (default: none)."""
+    console_in: bytes arriving on the serial console (default: none).
+    sandbox: (u-boot, u-boot.dtb) of another sandbox build."""
+    binary, dtb = sandbox or (SANDBOX, SANDBOX_DTB)
     os.makedirs(d, exist_ok=True)
     nand = os.path.join(d, "nand")
     N.remove(nand)
@@ -272,7 +307,7 @@ def run_sandbox(d, image, faults, env, cmds, timeout, console_in=None):
     script = ("load hostfs - %s %s; env import -d -t %s ${filesize}; " %
               (SCRATCH_ADDR, ENV[env], SCRATCH_ADDR)) + cmds
     try:
-        p = subprocess.run([SANDBOX, "-d", SANDBOX_DTB, "--ctsim", nand] + (["-c", script] if cmds else []),
+        p = subprocess.run([binary, "-d", dtb, "--ctsim", nand] + (["-c", script] if cmds else []),
                            cwd=d, capture_output=True, timeout=timeout, input=console_in or b"")
         log = (p.stdout + p.stderr).decode(errors="replace")
         if p.returncode not in (0, 1):
@@ -287,16 +322,19 @@ def run_sandbox(d, image, faults, env, cmds, timeout, console_in=None):
 
 def run_one(name, facts, timeout):
     image, faults, env, cmds, expect, must, mustnot = SCENARIOS[name]
-    if image not in facts["images"]:
+    if image not in facts["images"] or (name in MULTI_PAGE_ONLY and facts["min_io"] <= N.PAGE):
         return name, None, None, None, 0
     resolved = {"ecc": [resolve(facts, image, p) for p in faults.get("ecc", [])],
                 "flips": [(resolve(facts, image, p), n) for p, n in faults.get("flips", [])],
                 "bad": faults.get("bad", [])}
-    subst = {"zstd_path": facts["zstd_txt"]["path"], "zstd_crc": facts["zstd_txt"]["crc"]}
+    subst = {"zstd_path": facts["zstd_txt"]["path"], "zstd_crc": facts["zstd_txt"]["crc"],
+             "min_io": facts["min_io"], "other_min_io": facts["other_min_io"],
+             "data_offset": 2 * facts["min_io"], "pages": facts["min_io"] // N.PAGE}
     log = run_sandbox(os.path.join(WORK, RUNS, name), facts["images"][image]["path"],
                       resolved, env, cmds % subst, timeout,
                       NOISE if name == "serial-noise" else None)
     must = [m if isinstance(m, tuple) else m % subst for m in must]
+    mustnot = [m % subst for m in mustnot]
     name, booted, errs = check(name, log, facts, expect, must, mustnot)
     if name in READ_EXACT:
         reads = [int(n) for n in re.findall(r"ctsim: page_reads=(\d+)", log)]
@@ -367,14 +405,20 @@ def main():
     ap.add_argument("-j", type=int, default=os.cpu_count())
     ap.add_argument("-t", "--timeout", type=int, default=300)
     ap.add_argument("--env-out", metavar="DIR", help="directory with <variant>/u-boot-initial-env")
-    ap.add_argument("--variant", choices=("rr-bc",), help="sandbox-rr-bc with the ctnand-rr-bc environment")
+    ap.add_argument("--variant", choices=("rr-bc", "io1"),
+                    help="rr-bc: sandbox-rr-bc with the ctnand-rr-bc environment; "
+                         "io1: sandbox-io1 on the 1-page images in <work>/io1")
     ap.add_argument("names", nargs="*")
     args = ap.parse_args()
-    global SANDBOX, SANDBOX_DTB, RUNS, RESULTS
+    global SANDBOX, SANDBOX_DTB, RUNS, RESULTS, WORK
     if args.env_out:
         for v in ENV:
             ENV[v] = os.path.join(os.path.abspath(args.env_out), v, "u-boot-initial-env")
-    if args.variant:
+    if args.variant == "io1":
+        SANDBOX = os.path.join(OUT, "sandbox-io1/u-boot")
+        SANDBOX_DTB = os.path.join(OUT, "sandbox-io1/u-boot.dtb")
+        WORK = os.path.join(WORK, "io1")
+    elif args.variant:
         SANDBOX = os.path.join(OUT, "sandbox-rr-bc/u-boot")
         SANDBOX_DTB = os.path.join(OUT, "sandbox-rr-bc/u-boot.dtb")
         for v in ENV:
@@ -393,9 +437,10 @@ def main():
         for name, booted, errs, reads, attaches in ex.map(lambda n: run_one(n, facts, args.timeout), names):
             if errs is None:
                 skips += 1
-                results[name] = {"pass": None, "skipped": "image %s not built" % SCENARIOS[name][0]}
-                print("SKIP  %-34s image %s not built (FITs of ctnand-bootchain: BOOTCHAIN_FITS)"
-                      % (name, SCENARIOS[name][0]))
+                why = ("needs a minimum I/O unit of more than one page" if name in MULTI_PAGE_ONLY else
+                       "image %s not built (FITs of ctnand-bootchain: BOOTCHAIN_FITS)" % SCENARIOS[name][0])
+                results[name] = {"pass": None, "skipped": why}
+                print("SKIP  %-34s %s" % (name, why))
                 continue
             status = "PASS" if not errs else "FAIL"
             fails += bool(errs)

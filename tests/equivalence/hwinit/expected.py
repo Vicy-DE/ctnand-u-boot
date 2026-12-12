@@ -60,6 +60,9 @@ CONFIG = {
     'ZSTD': ('n', 'y', 'proper', 'P8', 'UBIFS zstd nodes'),
     'XXHASH': (None, 'y', 'proper', 'P8', 'selected by ZSTD'),
     'NAND_BBT_READONLY': (None, 'y', 'proper', 'P4', 'use the on-flash BBT of Linux, never write it'),
+    'MTD_UBI_MIN_IO_PAGES': (None, '2', 'proper', 'P15 / ctnand.config',
+                             'UBI minimum I/O unit of two 8192-byte pages (16384 B), as Linux writes the UBI '
+                             'through mlcguard with unit_pages=2; the attach is always read-only'),
     'NAND_HYNIX_H27UCG8T2ATR_READ_RETRY': (None, 'y', 'proper', 'P6 (ctnand-rr only)',
                                            'Hynix read-retry in U-Boot proper; "the SPL is unchanged"'),
     # version
@@ -140,6 +143,7 @@ PROPER_HW_SYMBOLS = {
 PROPER_OTHER_ORIGINS = [
     ('lib/zstd/', 'P8 zstd'), ('lib/xxhash.c', 'P8 zstd (XXHASH)'),
     ('lib/abuf.c', 'P8 zstd (abuf wrapper)'), ('fs/ubifs/', 'P8 / P11a / P11b UBIFS'),
+    ('drivers/mtd/ubi/', 'P15 UBI minimum I/O unit / P16 VID header read'),
     ('boot/pxe_utils.c', 'P10 / P12 extlinux'), ('boot/bootretry.c', 'BOOT_RETRY'),
     ('common/autoboot.c', 'AUTOBOOT_KEYED / BOOT_RETRY'), ('common/main.c', 'BOOT_RETRY'),
     ('common/cli_', 'BOOT_RETRY (readline timeout)'), ('cmd/mem.c', 'BOOT_RETRY (readline timeout)'),

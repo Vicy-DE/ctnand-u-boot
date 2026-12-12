@@ -149,7 +149,7 @@ def leb_data_page(pebs, peb_to_block, vol_id, lnum, offset=0):
     raise ValueError("LEB %s:%s not in image" % (vol_id, lnum))
 
 
-def ubifs_master_root(img, pebs, leb_size):
+def ubifs_master_root(img, pebs):
     """(root_lnum, root_offs) of the UBIFS index, from the master node in
     LEB 1 of volume 0 (layout: common header 24 B, highest_inum 8, cmt_no 8,
     flags 4, log_lnum 4, root_lnum 4, root_offs 4)."""

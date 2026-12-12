@@ -4,10 +4,12 @@
 
   layout    CONFIG_MTDPARTS_DEFAULT against layout.json (ctnand-dt) and the
             numbers of design 02b (UBI at blocks 188-4091); every partition
-            read-only; the bad-block table blocks not covered
+            read-only; the bad-block table blocks not covered; UBI's
+            minimum I/O unit = mlcguard's unit_pages of layout.json
   config    read-only BBT, no stored environment, no fastmap, SPL settings,
             keyed autoboot and reset-on-timeout; test switches only in the
-            test variant; the sandbox uses the production values
+            test variant; the sandbox uses the production values;
+            sandbox-io1 differs from it only in the 1-page UBI unit
   env       default environment: the boot order and the fallback after each
             step; the FIT slots: both read completely into separate RAM,
             generation as in the contract, the newer one booted first from
@@ -165,6 +167,14 @@ def check_layout(v, cfg, env):
           "%s: UBI partition 'rootfs' = blocks 188-4091 (0x17800000 + 0x1E8000000)" % v, rootfs)
     pool = dict((n, (o, s)) for n, o, s in got).get(lay["uboot"]["pool_partition"])
     check(pool == (60 * BLOCK, 128 * BLOCK), "%s: mlcguard pool = blocks 60-187, read-only" % v, pool)
+    # [P15] UBI's minimum I/O unit = mlcguard's write unit (layout.json, 1
+    # without the key; design 02b section 2.4: the chip's couples, 2), in
+    # pages of the raw NAND; sandbox-io1 is the 1-page test build
+    unit = lay["mlcguard"].get("unit_pages", 1)
+    want = "1" if v == "sandbox-io1" else str(unit)
+    check(cfg.get("CONFIG_MTD_UBI_MIN_IO_PAGES") == want and (v == "sandbox-io1" or unit == 2),
+          "%s: UBI minimum I/O unit = %s page(s) (mlcguard unit_pages %s in layout.json)" % (v, want, unit),
+          cfg.get("CONFIG_MTD_UBI_MIN_IO_PAGES"))
     s = "mtdparts=" + cfg["CONFIG_MTDPARTS_DEFAULT"].split("mtdparts=", 1)[-1]
     check(len(s) < 512, "%s: mtdparts shorter than MTDPARTS_MAXLEN (512)" % v, len(s))
     if env is not None:
@@ -253,6 +263,14 @@ def check_sandbox_parity():
         syms = re.findall(r"(CONFIG_\w+)", block) + ["CONFIG_MTDPARTS_DEFAULT", "CONFIG_MTDIDS_DEFAULT"] + list(extra)
         diff = [x for x in syms if s_.get(x) != p.get(x)]
         check(not diff, "%s: boot-logic symbols equal to the %s build (%d)" % (sbv, armv, len(syms)), diff)
+    # sandbox-io1 = sandbox with a 1-page minimum I/O unit, nothing else
+    a, b = os.path.join(OUT, "sandbox", ".config"), os.path.join(OUT, "sandbox-io1", ".config")
+    if os.path.exists(a) and os.path.exists(b):
+        sa, sb = kconfig(a), kconfig(b)
+        diff = sorted(k for k in set(sa) | set(sb) if sa.get(k) != sb.get(k))
+        check(diff == ["CONFIG_MTD_UBI_MIN_IO_PAGES"] and sb[diff[0]] == "1",
+              "sandbox-io1: differs from sandbox only in CONFIG_MTD_UBI_MIN_IO_PAGES=1",
+              ["%s: %s / %s" % (k, sa.get(k), sb.get(k)) for k in diff])
 
 
 # ---- environment ------------------------------------------------------------

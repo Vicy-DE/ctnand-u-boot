@@ -69,7 +69,7 @@ VARIANTS_BOARD="ctnand ctnand-rr ctnand-bc ctnand-rr-bc ctnand-t3"
 # DEBUG ONLY (LED-CODES.md): the shipped default with the boot stage on the
 # LEDs, and single-change isolation builds of it; never for a production image
 VARIANTS_DEBUG="ctnand-rr-bc-dbg ctnand-rr-bc-dbg-norr ctnand-rr-bc-dbg-nobc ctnand-rr-bc-dbg-nopreboot ctnand-rr-bc-dbg-quiet"
-VARIANTS_ALL="$VARIANTS_BOARD $VARIANTS_DEBUG sandbox sandbox-rr-bc pristine"
+VARIANTS_ALL="$VARIANTS_BOARD $VARIANTS_DEBUG sandbox sandbox-rr-bc sandbox-io1 pristine"
 variant_spec() {
 	case $1 in
 	ctnand)    echo "Cubietruck_defconfig::" ;;
@@ -84,6 +84,7 @@ variant_spec() {
 	ctnand-rr-bc-dbg-quiet) echo "Cubietruck_defconfig:P6 bootcount debug-leds debug-quiet:ctnand-bootcount.config ctnand-dbg-leds.config ctnand-dbg-quiet.config" ;;
 	sandbox)   echo "sandbox_defconfig:sandbox:sandbox-ctnand.config" ;;
 	sandbox-rr-bc) echo "sandbox_defconfig:P6 bootcount sandbox sandbox-bc:sandbox-ctnand.config sandbox-rr-bc.config" ;;
+	sandbox-io1) echo "sandbox_defconfig:sandbox:sandbox-ctnand.config sandbox-io1.config" ;;
 	pristine)  echo "Cubietruck_defconfig:NONE:" ;;
 	*) return 1 ;;
 	esac
@@ -102,6 +103,7 @@ variant_about() {
 	ctnand-rr-bc-dbg-quiet) echo "DEBUG: ctnand-rr-bc-dbg without console output (timing of ctnand-rr-bc)" ;;
 	sandbox)   echo "host sandbox build with a NAND emulator, for tests/ only" ;;
 	sandbox-rr-bc) echo "sandbox with P6, P9 and an emulated AXP209 data buffer, for tests/ only" ;;
+	sandbox-io1) echo "sandbox with a 1-page UBI minimum I/O unit (MTD_UBI_MIN_IO_PAGES=1), for tests/ only" ;;
 	pristine)  echo "unpatched tree, same fragments: warning baseline for tests/" ;;
 	esac
 }
@@ -193,17 +195,35 @@ patch_new_bools() {
 	     { sym="" }' "$1"
 }
 
+# Symbol of a fragment line ("CONFIG_X=..." or "# CONFIG_X is not set"), or
+# nothing for any other line
+frag_sym() {
+	case $1 in
+	CONFIG_*=*) echo "${1%%=*}" ;;
+	"# CONFIG_"*" is not set") local s=${1#\# }; echo "${s%% *}" ;;
+	esac
+}
+
 # Every line of every fragment must be in .config ("is not set" lines may
-# also be absent when the symbol does not exist here).
+# also be absent when the symbol does not exist here), unless a later
+# fragment sets the same symbol: merge_config.sh lets the last one win
+# (sandbox-io1.config overrides a line of sandbox-ctnand.config).
 check_fragments() { # config frag...
-	local cfg=$1 f line sym bad=0; shift
-	for f; do
+	local cfg=$1 f line sym bad=0 i; shift
+	local -a frags=("$@")
+	for ((i = 0; i < ${#frags[@]}; i++)); do
+		f=${frags[i]}
 		while IFS= read -r line; do
+			sym=$(frag_sym "$line")
+			[ -n "$sym" ] || continue
+			if [ $((i + 1)) -lt ${#frags[@]} ] &&
+			   grep -qE "^($sym=|# $sym is not set\$)" "${frags[@]:i+1}"; then
+				continue
+			fi
 			case $line in
 			CONFIG_*=*)
 				grep -qxF -- "$line" "$cfg" || { echo "  not in .config: $line   ($f)"; bad=1; } ;;
-			"# CONFIG_"*" is not set")
-				sym=${line#\# }; sym=${sym%% *}
+			*)
 				if grep -q "^$sym=" "$cfg"; then
 					echo "  set although the fragment unsets it: $(grep "^$sym=" "$cfg")   ($f)"; bad=1
 				fi ;;

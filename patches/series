@@ -9,6 +9,11 @@
 # P14 fixes a bug in the SPL's NAND reader that is also in mainline. It
 # stands before P2 because P2's fallback to the second U-Boot copy relies on
 # the reader still working after a read error in the first copy.
+#
+# P15 lets UBI use a minimum I/O unit of several flash pages: Linux writes
+# the root UBI through mlcguard with 2-page write units (16384 bytes), so
+# U-Boot must find the VID header and the data at the same offsets. P16
+# (a Linux backport) keeps the attach at one page read per VID header.
 0001-ARM-dts-sun7i-cubietruck-enable-NAND-for-U-Boot.patch         # P1
 0002-mtd-rawnand-sunxi_spl-fix-the-seed-period-after-a-re.patch    # P14
 0003-spl-nand-check-the-data-CRC-of-each-U-Boot-copy.patch         # P2
@@ -20,3 +25,5 @@
 0009-fs-ubifs-put-the-inodes-that-the-U-Boot-wrappers-get.patch    # P11b
 0010-boot-pxe-honour-the-prompt-keyword.patch                      # P12
 0011-tools-sunxi-spl-image-builder-make-the-boot0-filler-.patch    # P13
+0012-mtd-ubi-allow-a-minimum-I-O-unit-of-several-flash-pa.patch    # P15
+0013-ubi-only-read-the-VID-header-itself-not-its-whole-I-.patch    # P16

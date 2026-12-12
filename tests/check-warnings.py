@@ -7,8 +7,8 @@ with multiplicity) must also occur in out/pristine, the unpatched tree
 built by build.sh with the same configuration fragments. build.sh removes
 the build directory from the messages.
 
-sandbox and sandbox-rr-bc (test builds, no unpatched baseline): no warning
-in a file that any patch in patches/ touches.
+sandbox, sandbox-rr-bc and sandbox-io1 (test builds, no unpatched
+baseline): no warning in a file that any patch in patches/ touches.
 """
 
 import collections
@@ -22,6 +22,8 @@ from inputs import OUT, UB
 
 def norm(line):
     line = re.sub(r"^(\./)+", "", line)
+    # the linker's name: parallel make can print it on another line
+    line = re.sub(r"^\S*ld(\.bfd)?: ", "", line)
     line = re.sub(r":\d+(:\d+)?:", ":", line, count=1)  # line:col
     return line.strip()
 
@@ -56,7 +58,7 @@ def main():
             print("        new (%dx): %s" % (n, w))
         rc |= bool(new)
     mine = touched_files()
-    for v in ("sandbox", "sandbox-rr-bc"):
+    for v in ("sandbox", "sandbox-rr-bc", "sandbox-io1"):
         if not os.path.exists(os.path.join(OUT, v, "warnings.txt")):
             continue
         hits = [w for w in warnings(v) if w.split(":", 1)[0] in mine]

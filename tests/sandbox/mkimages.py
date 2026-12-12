@@ -14,6 +14,14 @@ u-boot-menu (fdtdir + fdtoverlays, prompt 0). UBIFS uses zstd. The FIT
 slots hold two further kernels, so that every boot path is identified
 by the CRC of the kernel it starts.
 
+UBI and UBIFS have the minimum I/O unit of the board: mlcguard's
+unit_pages of layout.json (2: 16384 bytes, VID header at 16384, data at
+32768), or --min-io-pages N (1 for the images of the sandbox-io1 build).
+The image "other-min-io" holds a UBI with the other unit (1 page if N > 1,
+else 2), which U-Boot must refuse without writing.
+
+Usage: mkimages.py [--min-io-pages N] [work directory]
+
 The slot FITs have the format of ctnand-bootchain, the Linux tool that
 writes them, including /ctnand,generation, which orders the slots in
 U-Boot. With the tool at hand (tests/inputs.py: BOOTCHAIN), its fit.py
@@ -41,7 +49,6 @@ KVER_B = "6.12.120+deb13-armmp"                        # "previous" kernel (l1)
 VMLINUZ, DTB, DTBO, LAYOUT = I.VMLINUZ, I.DTB, I.DTBO, I.LAYOUT_JSON
 MKIMAGE, MKFS, UBINIZE = I.MKIMAGE, I.MKFS_UBIFS, I.UBINIZE
 
-LEB_SIZE = 2 * 1024 * 1024 - 2 * N.PAGE     # 2 080 768: EC + VID page
 MAX_LEB = 3820                              # 3904 PEBs - 80 bad reserve - 4
 APPEND = "root=ubi0:rootfs rootfstype=ubifs ro panic=10"
 # build.sh's SOURCE_DATE_EPOCH, as the FIT timestamp and ctnand,created
@@ -174,18 +181,27 @@ def make_tree(root, files, drop=()):
             f.write(data)
 
 
-def make_ubi(work, name, files, drop=(), add=None):
+def leb_size(min_io):
+    """LEB size of a UBI with this minimum I/O unit and no sub-pages: the
+    EC header and the VID header take one unit each (2 080 768 for 8192,
+    2 064 384 for 16384)."""
+    return N.BLOCK - 2 * min_io
+
+
+def make_ubi(work, name, files, min_io, drop=(), add=None):
+    """UBIFS and UBI as Linux has them on the guarded device: minimum I/O
+    unit = sub-page = min_io bytes."""
     tree = os.path.join(work, "tree-" + name)
     make_tree(tree, dict(files, **(add or {})), drop)
     fs = os.path.join(work, name + ".ubifs")
     ubi = os.path.join(work, name + ".ubi")
-    run(MKFS, "-r", tree, "-m", str(N.PAGE), "-e", str(LEB_SIZE), "-c", str(MAX_LEB),
+    run(MKFS, "-r", tree, "-m", str(min_io), "-e", str(leb_size(min_io)), "-c", str(MAX_LEB),
         "-x", "zstd", "-o", fs)
     ini = os.path.join(work, name + ".ini")
     with open(ini, "w") as f:
         f.write("[rootfs]\nmode=ubi\nimage=%s\nvol_id=0\nvol_type=dynamic\n"
                 "vol_name=rootfs\nvol_flags=autoresize\n" % fs)
-    run(UBINIZE, "-o", ubi, "-m", str(N.PAGE), "-p", str(N.BLOCK), "-s", str(N.PAGE), ini)
+    run(UBINIZE, "-o", ubi, "-m", str(min_io), "-p", str(N.BLOCK), "-s", str(min_io), ini)
     shutil.rmtree(tree)
     with open(ubi, "rb") as f:
         return f.read()
@@ -304,10 +320,20 @@ def set_generation(fit, generation):
     return fit[:off] + struct.pack(">I", generation) + fit[off + 4:]
 
 
-def main(work):
+def unit_pages():
+    """mlcguard's write unit in pages, from layout.json (1 without the key)."""
+    with open(LAYOUT) as f:
+        return json.load(f)["mlcguard"].get("unit_pages", 1)
+
+
+def main(work, pages=None):
     I.require(MKIMAGE, MKFS, UBINIZE, VMLINUZ, DTB, DTBO, LAYOUT)
+    work = os.path.abspath(work)        # facts.json names the images by path
     os.makedirs(work, exist_ok=True)
     parts = N.load_layout(LAYOUT)
+    pages = pages or unit_pages()
+    min_io = pages * N.PAGE
+    other_io = N.PAGE if pages > 1 else 2 * N.PAGE
     with open(VMLINUZ, "rb") as f:
         k_a = f.read()
     kernels = {"l0": k_a, "l1": variant(k_a, 1), "slot-a": variant(k_a, 2), "slot-b": variant(k_a, 3)}
@@ -332,16 +358,19 @@ def main(work):
         "/etc/hostname": b"cubietruck\n",
     }
 
-    print("mkimages: UBIFS/UBI images (Debian mkfs.ubifs + ubinize, zstd)")
+    print("mkimages: UBIFS/UBI images (Debian mkfs.ubifs + ubinize, zstd), minimum I/O unit %d "
+          "(%d page%s; other-min-io: %d)" % (min_io, pages, "s" if pages > 1 else "", other_io))
     ubi = {
-        "good": make_ubi(work, "good", files),
-        "nodtb-l0": make_ubi(work, "nodtb-l0", files,
+        "good": make_ubi(work, "good", files, min_io),
+        "nodtb-l0": make_ubi(work, "nodtb-l0", files, min_io,
                              drop=("/usr/lib/linux-image-%s/sun7i-a20-cubietruck.dtb" % KVER_A,)),
-        "nooverlay": make_ubi(work, "nooverlay", files, drop=("/boot/dtbo/ctnand.dtbo",)),
-        "noconf": make_ubi(work, "noconf", files, drop=("/boot/extlinux/extlinux.conf",)),
+        "nooverlay": make_ubi(work, "nooverlay", files, min_io, drop=("/boot/dtbo/ctnand.dtbo",)),
+        "noconf": make_ubi(work, "noconf", files, min_io, drop=("/boot/extlinux/extlinux.conf",)),
         # extlinux-prev.conf of the boot counter: the previous kernel only
-        "prevconf": make_ubi(work, "prevconf", files, add={
+        "prevconf": make_ubi(work, "prevconf", files, min_io, add={
             "/boot/extlinux/extlinux-prev.conf": extlinux_conf((KVER_B,)).encode()}),
+        # the same files in a UBI of the other unit: U-Boot must not attach it
+        "other-min-io": make_ubi(work, "other-min-io", files, other_io),
     }
     tool = bootchain_fit()
     print("mkimages: FIT slots (format of ctnand-bootchain; %s)" %
@@ -372,7 +401,8 @@ def main(work):
     bad = {"factory": [13, 4093], "worn": [40, 200]}   # boot-a, BBT area, boot-b, UBI area
     allbad = bad["factory"] + bad["worn"]
 
-    facts = {"kernels": {k: crc(v) for k, v in kernels.items()},
+    facts = {"min_io": min_io, "other_min_io": other_io,
+             "kernels": {k: crc(v) for k, v in kernels.items()},
              "initrds": {k: crc(v) for k, v in initrds.items()},
              "kernel_len": {k: len(v) for k, v in kernels.items()},
              # ctnand.src= in the bootargs of each slot boot path
@@ -395,9 +425,10 @@ def main(work):
             where = N.place_ubi(nand, *parts["rootfs"], ubi_img)
             pebs = N.ubi_pebs(ubi_img)
             mid = len(kernels["l0"]) // 2
-            root = N.ubifs_master_root(ubi_img, pebs, LEB_SIZE)
+            root = N.ubifs_master_root(ubi_img, pebs)
             info.update({
                 "ubi_pebs": len(where),
+                "ubi_min_io": pebs[0][3],           # VID header offset = minimum I/O unit
                 "compr": N.ubifs_compr_types(ubi_img, pebs),
                 "page_kernel_l0": N.find_page(ubi_img, needle(kernels["l0"], mid + 1), where),
                 "page_kernel_l1": N.find_page(ubi_img, needle(kernels["l1"], mid + 1), where),
@@ -423,7 +454,7 @@ def main(work):
         nand.close()
         facts["images"][name] = info
         print("mkimages: %-14s %s" % (name, ", ".join("%s=%s" % (k, v) for k, v in info.items()
-                                                    if k in ("ubi_pebs", "compr", "bbt"))))
+                                                    if k in ("ubi_pebs", "ubi_min_io", "compr", "bbt"))))
 
     build("good", ubi["good"])
     build("nodtb-l0", ubi["nodtb-l0"])
@@ -450,6 +481,7 @@ def main(work):
     build("nofs-gen-max", None, slot_a=fit_a_max1, slot_b=fit_b_max)
     build("good-b-newer", ubi["good"], slot_a=fit_a1, slot_b=fit_b2)
     build("good-b-newer-b-bad", ubi["good"], slot_a=fit_a1, slot_b=hash_bad(fit_b2))
+    build("other-min-io", ubi["other-min-io"])
 
     # a FEL boot script as sunxi-fel passes it (tests/sandbox/bootcount.py):
     # boots the FIT that sunxi-fel would have written to RAM
@@ -481,4 +513,10 @@ def main(work):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else I.TEST_WORK)
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--min-io-pages", type=int, choices=(1, 2, 4, 8),
+                    help="UBI minimum I/O unit in NAND pages (default: unit_pages of layout.json)")
+    ap.add_argument("work", nargs="?", default=I.TEST_WORK)
+    a = ap.parse_args()
+    main(a.work, a.min_io_pages)
