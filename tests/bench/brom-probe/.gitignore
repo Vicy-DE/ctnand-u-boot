@@ -1,0 +1,5 @@
+work/
+stub.o
+stub.elf
+stub.bin
+boot0-decode

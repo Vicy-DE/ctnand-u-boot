@@ -94,7 +94,83 @@ successful read means the content changed.
 | T12 | Power cut at 20 points during `ctnand-bootchain install` and 20 during `ctnand-slot-sync` | boots every time; rerun completes | none |
 | T13 | Real `apt upgrade` with a kernel bump, twice; one `apt autoremove`. Check that the generated `extlinux.conf` has `prompt 0` after `menu title` | new kernel boots from `l0` without a menu prompt; slots follow | sandbox `serial-noise`, linux-ubifs `upgrade-unclean` |
 | T14 | Bad kernels: initrd without the NAND module, forced panic | without P9: manual recovery works; with P9 (`ctnand-bc`): the slot with the higher generation after 3 resets | sandbox `altbootcmd-*` (script only) |
-| T15 | BROM probe points (block 0 copy 1 invalid, copies 2–4 valid, blocks 1–3 erased) | recorded; FEL recovers either way | none |
+| T15 | BROM probe points: `tests/bench/brom-probe/probe.py` (marker stubs at chosen blocks and pages, erased or damaged copies before them) | recorded; FEL recovers either way. **Done 2026-12-12, see "Bench record" below** | none |
 | T16 | U-Boot write path diagnosis in one `bootenv` block (special build with that partition writable) | cause of the old `-5` known (informative) | none |
 | T17 | Read-retry: read all of `rootfs` with ECC in `ctnand` and `ctnand-rr`, count uncorrectable pages; warm reset after a retry, SPL still loads | P6 never worse; level 0 restored | none |
 | T18 | Soak: 200 cold boots, `ctnand-bootscrub` census before and after | no copy needs a rewrite; flip counts flat | none |
+
+## Bench record 2026-12-12: boot ROM and the SPL copies (T2, T15, B-SPL64, B-SPLTAIL)
+
+Board: Cubietruck with H27UCG8T2ATR-BC, sacrificial. It no longer booted
+from NAND (FEL at every power-on, UART silent). All NAND access from a
+FEL-started `ctnand-rr-bc` U-Boot: `nand read.raw`, `nand erase`, `nand
+write.raw.noverify` (`nand write.raw` aborts on this MLC: its raw read-back
+compare fails on single flipped bits). Tools: `tests/bench/brom-probe/`.
+
+**Cause (T2).** Raw dumps of 24 pages of blocks 0, 1 and 2, taken before
+any write, decoded with `boot0-decode` (seed 0x4a80, BCH-64 over 1 KiB +
+4 B, one codeword per page): the SPL written in July by the BSP writer
+("U-Boot SPL 2023.01 (Jul 06 2026 - 22:17:29 +0200)", one copy at page 0
+of each block, rest of the page and of the block erased). The format is
+the one the image builder makes. Flipped bits per page against the
+re-encoded July SPL:
+
+| Block | pages 0-23 |
+|---|---|
+| 0 | 5 0 20 1 11 2 4 1 37 14 13 0 18 4 33 3 20 8 0 0 **123** 32 0 0 |
+| 1 | 6 0 13 3 14 11 7 1 24 18 3 1 21 10 38 1 20 10 0 0 **141** 47 0 0 |
+| 2 | 6 0 14 1 21 7 26 4 34 15 26 2 35 24 **101** 6 44 23 0 0 **294** **92** 0 0 |
+
+Page 20 is beyond BCH-64 in every block, so the eGON checksum fails
+(stored 0xb1b4e7c3, computed 0xb1be13f1 in block 0) and the ROM rejects
+every copy. No chip lock or parameter is involved: P6 and ctnand_rr only
+send FFh, 36h/16h (volatile registers), 17h/04h/19h, 00h/30h and 38h, and
+the same chip took and booted a fresh image.
+
+**Fix on the board.** `out/ctnand-rr-bc/sunxi-spl-with-ecc.bin` (builder
+arguments `-c 64/1024 -p 8192 -o 640 -u 1024 -e 0x200000 -s -b`, unchanged)
+written raw: first to block 0 page 0 (boots: SPL banner after a reset and
+after three power cycles), finally as ctnand-bootchain 1.3.0 writes it: 16
+copies at pages 0, 64, 128, 192 of blocks 0-3, each followed by 8 filler
+pages. Worst page of the 8 copies in blocks 0 and 1 after the write: 5
+flipped bits. Reset (U-Boot `reset`, and the reset line): "U-Boot SPL
+2023.01-ctnand-eadc308e", "Trying to boot from NAND"; then "SPL: failed to
+boot from all boot devices", as blocks 4 and 6 hold no U-Boot yet.
+
+**Search order of the boot ROM (T15, B-SPL64).** Marker stubs, one per
+position, each run started by `reset` in U-Boot:
+
+| Run | NAND content | Started |
+|---|---|---|
+| t1 | stubs at pages 0, 64, 128, 192 of blocks 0-3 | block 0 page 0 |
+| t2 | block 0: 64, 128, 192 only | block 0 page 64 |
+| t3 | block 0: 128, 192 only | block 0 page 128 |
+| t4 | block 0: 192 only | block 0 page 192 |
+| t5 | block 0 erased | block 1 page 0 |
+| t6-t8 | blocks 0 and 1 erased; blocks 2, 3 full, then erased one by one | FEL |
+| c1 | block 0: page 0 with a wrong eGON checksum (ECC valid), 64 and 128 valid | block 0 page 64 |
+| c2 | block 0: copy at 0 with 200 flipped bits in page 20 | block 0 page 64 |
+| c3 | block 0: copy at 0 with 200 flipped bits in page 0 | block 0 page 64 |
+| c4 | block 0: all four copies damaged in page 20; block 1 valid | block 1 page 0 |
+| d1 | block 0 erased; block 1: 0 damaged in page 20, 64 wrong checksum, 128 and 192 valid | block 1 page 128 |
+| d1b | block 0 erased; block 1: 192 only | block 1 page 192 |
+| d2 | page 0 of blocks 0 and 1 damaged in page 20; valid stubs at 0 and 64 of blocks 2 and 3 | FEL |
+| d3 | stubs only at block 0 pages 24, 96 and block 1 page 32 (blocks 2, 3 as in d2) | FEL |
+
+The ROM reads pages 0, 64, 128, 192 of block 0, then of block 1, and
+starts the first copy with good ECC and eGON checksum. It skips erased,
+uncorrectable and checksum-failing copies. It never reads blocks 2 and 3
+(T9's "SPL to block 3 only" therefore cannot show a cold boot; d2 is the
+state of this board in the morning: old copies in 0-2, a fresh one in 3).
+Not tested: a block marked bad.
+
+**Tail of a copy (B-SPLTAIL).** The pages that fail first (20, 21) are the
+last programmed ones before the erased rest of the block. Eight fresh
+copies in blocks 2 and 3, alternating without and with 8 programmed pages
+after the copy; flipped bits in pages 20/21 right after the write and 12
+minutes later: without 6/2, 4/3, 7/3, 9/3 then 8/2, 8/5, 8/4, 9/3; with
+1/0, 2/0, 2/0, 2/0 then 1/1, 2/0, 2/0, 0/0 (all other pages 0-6 in both
+groups). The copy written to block 0 without filler had 27 in page 20
+after 36 minutes. ctnand-bootchain 1.3.0 therefore writes filler pages
+after each copy (`SPL_TAIL_PAGES`). Open: the decay over weeks with the
+filler.
