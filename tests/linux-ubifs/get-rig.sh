@@ -7,24 +7,33 @@ set -euo pipefail
 
 RIG_REPO=${RIG_REPO:-https://github.com/Vicy-DE/ctnand-qemu-rig}
 RIG_COMMIT=${RIG_COMMIT:-7eed33e26597d0b84f7b87d19103b28bfa28c54f}
+# The mlcguard that the board runs: write units (unit_pages, 2 for the
+# H27UCG8T2ATR-BC), newer than the one the rig pins
+MLCGUARD_REPO=${MLCGUARD_REPO:-https://github.com/Vicy-DE/mlcguard}
+MLCGUARD_COMMIT=${MLCGUARD_COMMIT:-7e6d7d4913eb7cbe4b2b550d96ae5e5806231ecb}
 
 usage() {
 	cat <<EOT
 usage: tests/linux-ubifs/get-rig.sh
 
 Checks out $RIG_REPO
-at the pinned commit ${RIG_COMMIT:0:12} into \$DL/ctnand-qemu-rig and runs its
-build-all.sh: it downloads the pinned Debian packages (about 76 MB) and the
-pinned mlcguard sources, and cross-compiles the two kernel modules. The
-result is \$DL/ctnand-qemu-rig/out (vmlinuz, initrd.img), where the tests
-look for it. Nothing is installed and no module is loaded on this host; the
-modules only ever run inside QEMU.
+at the pinned commit ${RIG_COMMIT:0:12} into \$DL/ctnand-qemu-rig, and
+$MLCGUARD_REPO
+at the pinned commit ${MLCGUARD_COMMIT:0:12} (write units, unit_pages=1 or 2;
+the commit the rig pins has none) into \$DL/mlcguard-<commit>, and runs the
+rig's build-all.sh with that mlcguard: it downloads the pinned Debian
+packages (about 76 MB) and cross-compiles the two kernel modules. The result
+is \$DL/ctnand-qemu-rig/out (vmlinuz, initrd.img), where the tests look for
+it. Nothing is installed and no module is loaded on this host; the modules
+only ever run inside QEMU.
 
 Host tools: those of the rig's README (git, curl, dpkg-deb, xz, cpio,
 fakeroot, make, the ARM cross compiler, python3) and qemu-system-arm.
 
-Environment: DL (default ./dl), RIG_REPO, RIG_COMMIT (a full commit id).
-A rig built elsewhere can be used instead: QEMU_RIG=<its out directory>.
+Environment: DL (default ./dl), RIG_REPO, RIG_COMMIT, MLCGUARD_REPO,
+MLCGUARD_COMMIT (full commit ids; a repository may be a local clone).
+A rig built elsewhere can be used instead: QEMU_RIG=<its out directory>;
+its mlcguard must have the unit_pages parameter.
 EOT
 }
 
@@ -64,10 +73,26 @@ for deb in "$DL"/debian/linux-image-*-armmp_*_armhf.deb; do
 	fi
 done
 
-# fetch-debs, the pinned mlcguard commit, module build, initramfs
-(cd "$RIG" && env -u MLCGUARD_SRC ./build-all.sh)
+MG=$DL/mlcguard-$MLCGUARD_COMMIT
+if [ "$(head_of "$MG")" != "$MLCGUARD_COMMIT" ]; then
+	echo "get-rig.sh: fetch $MLCGUARD_REPO @ ${MLCGUARD_COMMIT:0:12}"
+	rm -rf "$MG.part" "$MG"
+	mkdir -p "$MG.part"
+	git -C "$MG.part" init -q
+	git -C "$MG.part" fetch -q --depth 1 "$MLCGUARD_REPO" "$MLCGUARD_COMMIT" ||
+		die "cannot fetch commit $MLCGUARD_COMMIT from $MLCGUARD_REPO"
+	git -C "$MG.part" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
+	[ "$(head_of "$MG.part")" = "$MLCGUARD_COMMIT" ] || die "fetched commit is not $MLCGUARD_COMMIT"
+	mv "$MG.part" "$MG"
+fi
+
+# fetch-debs, module build with that mlcguard (the rig copies its sources
+# and never writes them), initramfs
+(cd "$RIG" && MLCGUARD_SRC=$MG ./build-all.sh)
 
 for f in vmlinuz initrd.img; do
 	[ -f "$RIG/out/$f" ] || die "the rig build did not produce out/$f"
 done
+grep -q "commit ${MLCGUARD_COMMIT:0:12}" "$RIG/out/logs/mlcguard-origin.txt" ||
+	die "the rig's mlcguard is not ${MLCGUARD_COMMIT:0:12}: $(cat "$RIG/out/logs/mlcguard-origin.txt")"
 echo "get-rig.sh: rig ready in $RIG/out"

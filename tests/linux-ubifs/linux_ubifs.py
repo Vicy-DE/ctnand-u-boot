@@ -2,9 +2,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """U-Boot reads a root UBIFS that Linux wrote through mlcguard.
 
+For each minimum I/O unit (--units, default 2 and 1; mlcguard unit_pages):
+
 1. Guest (QEMU, Debian armmp 6.12 with the simmlc and mlcguard modules of
-   the ctnand QEMU rig, init = ./init): ubiformat the 3904-PEB "rootfs",
-   install a Debian-like /boot (kernels A and B), clean unmount.
+   the ctnand QEMU rig, init = ./init): simmlc with the chip's geometry
+   (8192-byte pages, 640-byte OOB, 256 pages per block), mlcguard with
+   unit_pages=N on it; ubiformat the 3904-PEB "rootfs", install a
+   Debian-like /boot (kernels A and B), clean unmount. The host then reads
+   the EC header that Linux wrote: VID header at N * 8192, data at
+   2 * N * 8192.
 2. On copies of that flash: install kernel C like apt + u-boot-menu, then
    reset without unmounting (unclean UBIFS, C only in the journal); and the
    same with power cuts at the N-th upper-page program (paired lower page
@@ -12,19 +18,29 @@
    read).
 3. Convert each simmlc store into a ctsim NAND image (simmlc block b ->
    NAND block 60 + b; damaged pages -> uncorrectable), add the FIT slots and
-   boot it with the production environment in the sandbox (../sandbox/run.py).
+   boot it with the production environment in the sandbox (../sandbox/run.py):
+   unit 2 on the sandbox build (CONFIG_MTD_UBI_MIN_IO_PAGES=2, as on the
+   board), unit 1 on sandbox-io1.
 
-Expected: clean -> l0 = A; unclean upgrade -> l0 = C (journal replayed in
-RAM); every cut -> some consistent kernel (A, B, C or a slot), no write.
+Expected: clean -> l0 = A, found through /boot/extlinux/extlinux.conf;
+unclean upgrade -> l0 = C (journal replayed in RAM); every cut -> some
+consistent kernel (A, B, C or a slot), no write. Every attach that succeeds
+reports the unit of its image. Across: the clean image of each unit on the
+sandbox of the other one fails at the first PEB ("bad VID header offset")
+and boots slot A, without a write.
+
+simmlc models the pairing per page (distance 3), not the chip's couples, so
+a cut damages other pages than it would on the chip; what U-Boot does with
+an uncorrectable page does not depend on that.
 
 The rig is a directory with vmlinuz (Debian's armmp kernel) and initrd.img
 (busybox, mtd-utils, the kernel's UBI/UBIFS modules, simmlc.ko and
-mlcguard.ko): $QEMU_RIG, or dl/ctnand-qemu-rig/out, which get-rig.sh (or
-"make rig") builds from the public ctnand-qemu-rig repository at a pinned
-commit. Without a rig, or without qemu-system-arm, the test is skipped
-(exit status 77).
+mlcguard.ko, which must have write units): $QEMU_RIG, or
+dl/ctnand-qemu-rig/out, which get-rig.sh (or "make rig") builds from the
+public ctnand-qemu-rig and mlcguard repositories at pinned commits. Without
+a rig, or without qemu-system-arm, the test is skipped (exit status 77).
 
-Usage: linux_ubifs.py [--cuts N,N,...] [--blocks 4032] [-j N]
+Usage: linux_ubifs.py [--units 2,1] [--cuts N,N,...] [--blocks 4032] [-j N]
 """
 
 import argparse
@@ -48,6 +64,15 @@ RIG = I.QEMU_RIG
 WORK = os.path.join(I.TEST_WORK, "linux")
 SKIP = 77
 KVER_C = "6.12.122+deb13-armmp"
+POOL = 128          # mlcguard's pool blocks: guard block 0 = simmlc block 128
+OOB = 640           # the chip's OOB bytes per page (simmlc oobsize in ./init)
+# the sandbox build that reads the UBI of each unit
+SANDBOXES = {2: "sandbox", 1: "sandbox-io1"}
+
+
+def sandbox_of(unit):
+    d = os.path.join(I.OUT, SANDBOXES[unit])
+    return os.path.join(d, "u-boot"), os.path.join(d, "u-boot.dtb")
 
 
 def payload(stage, kern, initrd):
@@ -120,26 +145,47 @@ def qemu(disk, initrd, append, log, timeout=1800):
     return open(log, errors="replace").read()
 
 
+def _rnd(x, a):
+    return (x + a - 1) // a * a
+
+
+def simmlc_layout(blocks, ppb, ws, oob):
+    """Offsets of the page states, OOB and data areas of a simmlc store
+    (simmlc.c), and the size it needs."""
+    npages = blocks * ppb
+    off_state = _rnd(4096 + blocks * 16, 4096)
+    off_oob = _rnd(off_state + npages, 4096)
+    off_data = _rnd(off_oob + npages * oob, 1 << 20)
+    return off_state, off_oob, off_data, off_data + npages * ws
+
+
+def ubi_offsets(store):
+    """(VID header offset, data offset) of the EC header that Linux wrote at
+    the start of the guarded device (simmlc block POOL, page 0)."""
+    with open(store, "rb") as f:
+        hdr = f.read(48)
+        _ver, blocks, ppb, ws, oob = struct.unpack("<5I", hdr[8:28])
+        off_data = simmlc_layout(blocks, ppb, ws, oob)[2]
+        f.seek(off_data + POOL * ppb * ws)
+        magic, _v, _ec, vid_off, data_off = struct.unpack(">IB3xQII", f.read(24))
+    if magic != N.UBI_EC_MAGIC:
+        return None
+    return vid_off, data_off
+
+
 def simmlc_to_nand(store, nand_path, first_block, slots):
     """simmlc backing store (simmlc.c of the QEMU rig) -> ctsim image."""
     with open(store, "rb") as f:
         hdr = f.read(48)
         assert hdr[:8] == b"SIMMLC01", "not a simmlc store"
         _ver, blocks, ppb, ws, oob = struct.unpack("<5I", hdr[8:28])
-        assert ppb == N.PPB and ws == N.PAGE
-
-        def rnd(x, a):
-            return (x + a - 1) // a * a
-
-        npages = blocks * ppb
-        off_state = rnd(4096 + blocks * 16, 4096)
-        off_oob = rnd(off_state + npages, 4096)
-        off_data = rnd(off_oob + npages * oob, 1 << 20)
+        assert ppb == N.PPB and ws == N.PAGE and oob == OOB, "not the chip's geometry"
+        off_state, _off_oob, off_data, _size = simmlc_layout(blocks, ppb, ws, oob)
         f.seek(4096)
         blk = f.read(blocks * 16)
         assert not any(blk[i * 16] for i in range(blocks)), "bad blocks in simmlc"
         f.seek(off_state)
-        state = f.read(npages)
+        state = f.read(blocks * ppb)
         nand = N.NandImage(nand_path)
         damaged, programmed = [], 0
         for pp, st in enumerate(state):
@@ -162,19 +208,28 @@ def simmlc_to_nand(store, nand_path, first_block, slots):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--units", default="2,1",
+                    help="minimum I/O units to test, in pages (mlcguard unit_pages): 2 = the board")
     ap.add_argument("--cuts", default="u40,u150,u300,u500,u700,l20,l100,l250,l500,l900",
                     help="u<N>: cut at the N-th upper-page program, l<N>: lower-page program")
     ap.add_argument("--blocks", type=int, default=4032)
     ap.add_argument("-j", type=int, default=max(2, (os.cpu_count() or 4) // 2),
                     help="guests and sandbox runs at the same time")
     args = ap.parse_args()
+    units = [int(u) for u in args.units.split(",") if u]
+    if not units or any(u not in SANDBOXES for u in units):
+        sys.exit("linux-ubifs: --units: 1 and/or 2")
     missing = [p for p in (os.path.join(RIG, "vmlinuz"), os.path.join(RIG, "initrd.img"))
                if not os.path.exists(p)]
     if missing or not shutil.which("qemu-system-arm"):
         print("SKIP  linux-ubifs: %s" % ("no QEMU rig (%s); run \"make rig\" or set QEMU_RIG" % ", ".join(missing)
                                          if missing else "qemu-system-arm not installed"))
         return SKIP
-    I.require(os.path.join(I.TEST_WORK, "facts.json"), MK.VMLINUZ, MK.DTB, MK.DTBO, MK.LAYOUT)
+    I.require(os.path.join(I.TEST_WORK, "facts.json"), MK.VMLINUZ, MK.DTB, MK.DTBO, MK.LAYOUT,
+              *[p for u in units for p in sandbox_of(u)])
+    origin = os.path.join(RIG, "logs", "mlcguard-origin.txt")
+    if os.path.exists(origin):
+        print("linux-ubifs: rig %s: %s" % (RIG, open(origin).read().strip()))
     os.makedirs(WORK, exist_ok=True)
     with open(os.path.join(I.TEST_WORK, "facts.json")) as f:
         facts = json.load(f)
@@ -193,60 +248,107 @@ def main():
             slots.append(f.read())
 
     initrd_img = build_initrd(kern, initrd)
-    base = os.path.join(WORK, "base.simmlc")
-    if os.path.exists(base):
-        os.unlink(base)
-    with open(base, "wb") as f:
-        f.truncate((args.blocks * 2 + args.blocks // 16 + 16) << 20)
-    print("linux-ubifs: install (ubiformat %d PEBs through mlcguard, Debian 6.12 in QEMU)"
-          % (args.blocks - 128))
-    log = qemu(base, initrd_img, "ct.phase=install ct.blocks=%d" % args.blocks,
-               os.path.join(WORK, "install.log"))
-    if "CTU: INSTALL DONE" not in log:
-        sys.exit("linux-ubifs: install failed, see %s/install.log" % WORK)
+    size = simmlc_layout(args.blocks, N.PPB, N.PAGE, OOB)[3] + (1 << 20)
 
-    cases = [("clean", None, 0), ("upgrade-unclean", 0, 2)] + \
-            [("cut-" + c, int(c[1:]), {"u": 2, "l": 1}[c[0]]) for c in args.cuts.split(",") if c]
+    def base_of(unit):
+        return os.path.join(WORK, "base-io%d.simmlc" % unit)
+
+    def install(unit):
+        base = base_of(unit)
+        if os.path.exists(base):
+            os.unlink(base)
+        with open(base, "wb") as f:
+            f.truncate(size)
+        log = qemu(base, initrd_img, "ct.phase=install ct.blocks=%d ct.unit=%d" % (args.blocks, unit),
+                   os.path.join(WORK, "install-io%d.log" % unit))
+        return unit, "CTU: INSTALL DONE" in log, ubi_offsets(base)
+
+    print("linux-ubifs: install, units %s (ubiformat %d PEBs through mlcguard unit_pages=N, "
+          "Debian 6.12 in QEMU)" % (",".join(map(str, units)), args.blocks - 128))
+    with concurrent.futures.ThreadPoolExecutor(len(units)) as ex:
+        installs = list(ex.map(install, units))
+    for unit, ok, offs in installs:
+        if not ok:
+            sys.exit("linux-ubifs: install with unit %d failed, see %s/install-io%d.log" % (unit, WORK, unit))
+        want = (unit * N.PAGE, 2 * unit * N.PAGE)
+        print("%s  io%d: the EC header that Linux wrote: VID header offset %s, data offset %s (expected %d, %d)"
+              % ("PASS" if offs == want else "FAIL", unit, *(offs or ("-", "-")), *want))
+        if offs != want:
+            return 1
+
+    cases = []
+    for unit in units:
+        cases += [("io%d-clean" % unit, unit, None, 0), ("io%d-upgrade-unclean" % unit, unit, 0, 2)] + \
+                 [("io%d-cut-%s" % (unit, c), unit, int(c[1:]), {"u": 2, "l": 1}[c[0]])
+                  for c in args.cuts.split(",") if c]
 
     def guest(case):
-        name, cut, kind = case
+        name, unit, cut, kind = case
         store = os.path.join(WORK, name + ".simmlc")
         if cut is None:
-            return name, store, "clean install"
-        subprocess.run(["cp", "--sparse=always", base, store], check=True)
-        log = qemu(store, initrd_img, "ct.phase=upgrade ct.blocks=%d ct.cut=%d ct.cutkind=%d" %
-                   (args.blocks, cut, kind), os.path.join(WORK, name + ".log"))
+            return name, unit, base_of(unit), "clean install"
+        subprocess.run(["cp", "--sparse=always", base_of(unit), store], check=True)
+        log = qemu(store, initrd_img, "ct.phase=upgrade ct.blocks=%d ct.unit=%d ct.cut=%d ct.cutkind=%d" %
+                   (args.blocks, unit, cut, kind), os.path.join(WORK, name + ".log"))
         if "UPGRADE WRITTEN" in log:
-            return name, store, "reset after upgrade"
-        return name, store, "cut %s page" % ("upper+partner" if kind == 2 else "lower")
+            return name, unit, store, "reset after upgrade"
+        return name, unit, store, "cut %s page" % ("upper+partner" if kind == 2 else "lower")
 
-    def uboot(g):
-        name, store, how = g
-        if name == "clean":
-            store = base
+    def to_nand(g):
+        name, unit, store, how = g
         nand = os.path.join(WORK, name + ".nand")
         damaged, programmed = simmlc_to_nand(store, nand, 60, slots)
-        log = R.run_sandbox(os.path.join(WORK, "runs", name), nand, {"ecc": damaged}, "ctnand",
-                            "run ctnand_bootcmd", 600)
-        return name, how, damaged, programmed, log
+        return name, unit, nand, how, damaged, programmed
 
-    results = []
+    def uboot(job):
+        """job: (run name, image unit, NAND image, sandbox unit, how, damaged, programmed)"""
+        run, unit, nand, sb_unit, how, damaged, programmed = job
+        log = R.run_sandbox(os.path.join(WORK, "runs", run), nand, {"ecc": damaged}, "ctnand",
+                            "run ctnand_bootcmd", 600, sandbox=sandbox_of(sb_unit))
+        return job, log
+
     with concurrent.futures.ThreadPoolExecutor(args.j) as ex:
         guests = list(ex.map(guest, cases))
-        booted_logs = list(ex.map(uboot, guests))
+        images = list(ex.map(to_nand, guests))
+        jobs = [(name, unit, nand, unit, how, damaged, programmed)
+                for name, unit, nand, how, damaged, programmed in images]
+        # across: the clean image of each unit on the sandbox of the other unit
+        if len(units) > 1:
+            for name, unit, nand, how, damaged, programmed in images:
+                if name.endswith("-clean"):
+                    other = [u for u in units if u != unit][0]
+                    jobs.append(("%s-on-%s" % (name, SANDBOXES[other]), unit, nand, other,
+                                 "clean, other unit", damaged, programmed))
+        booted_logs = list(ex.map(uboot, jobs))
+
+    results = []
     fails = 0
-    for name, how, damaged, programmed, log in booted_logs:
-        expect = {"clean": "linux-A", "upgrade-unclean": "linux-C"}.get(name)
-        _, booted, errs = R.check(name, log, known, expect if expect else "any", [], [])
+    for (run, unit, _nand, sb_unit, how, damaged, programmed), log in booted_logs:
+        size_io = unit * N.PAGE
+        must, mustnot = [], []
+        if sb_unit != unit:
+            expect = "slot-a"
+            must = ["bad VID header offset %d, expected %d" % (size_io, sb_unit * N.PAGE),
+                    "validation failed for PEB 0"]
+            mustnot = ["Retrieving file", "ubi0: attached mtd"]
+        else:
+            expect = {"clean": "linux-A", "upgrade-unclean": "linux-C"}.get(run.split("-", 1)[1])
+            if expect:
+                must = ["Retrieving file: /boot/extlinux/extlinux.conf"]
+            if "ubi0: attached mtd" in log:
+                must += ["min./max. I/O unit sizes: %d/%d, sub-page size %d" % (size_io, size_io, size_io),
+                         "VID header offset: %d (aligned %d), data offset: %d" % (size_io, size_io, 2 * size_io)]
+        _, booted, errs = R.check(run, log, known, expect if expect else "any", must, mustnot)
         if not expect:      # cut cases: any consistent boot is a pass
             errs = [e for e in errs if not e.startswith("expected boot")]
             if booted is None:
                 errs.append("nothing booted")
         replay = "replayed journal" if "recovery" in log.lower() or "replay" in log.lower() else ""
         fails += bool(errs)
-        results.append((name, how, programmed, len(damaged), booted, errs))
-        print("%s  %-16s %-26s pages=%-6d damaged=%d boot=%s %s" %
-              ("PASS" if not errs else "FAIL", name, how, programmed, len(damaged), booted, replay))
+        results.append((run, unit, SANDBOXES[sb_unit], how, programmed, len(damaged), booted, errs))
+        print("%s  %-26s %-11s %-21s pages=%-6d damaged=%d boot=%s %s" %
+              ("PASS" if not errs else "FAIL", run, SANDBOXES[sb_unit], how, programmed, len(damaged),
+               booted, replay))
         for e in errs:
             print("        " + e)
     with open(os.path.join(WORK, "results.json"), "w") as f:
