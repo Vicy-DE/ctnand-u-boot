@@ -127,9 +127,12 @@ FEL script first as well, so the LEDs end the same way.
 
 ## Offline check
 
-`tests/qemu-leds/run.sh` runs U-Boot proper of `ctnand-rr-bc-dbg` (rebuilt
-with LPAE off; the only change) on QEMU's `cubieboard` (A10), started as
-`sunxi-fel` starts it, with `tiny.scr`. It checks the stage order on the
-console and, with a QEMU plugin, every LED register write: `1 2 3 4 5 6 7 13
-14 13 8 9 15` (QEMU has no NAND controller, so no 10, 11, 12), then the
-script's lines; and that a CPU exception blinks.
+`tests/qemu-leds/run.sh [variant]` runs U-Boot proper of a debug variant
+(rebuilt with LPAE off; the only change) on QEMU's `cubieboard` (A10),
+started as `sunxi-fel` starts it, with `tiny.scr`. It checks the stage order
+on the console and, with a QEMU plugin (`QEMU_PLUGIN_H` = the `qemu-plugin.h`
+of the installed QEMU's plugin API), every LED register write: `1 2 3 4 5 6 7
+13 14 13 8 9 15` (QEMU has no NAND controller, so no 10, 11, 12; `-nobc`
+without 13 and 14), then the script's lines; and that a CPU exception
+blinks. All four variants pass (QEMU 10.2.1). Not covered by QEMU: the NAND
+chip (P6, stages 10 to 12), the GMAC, the USB gadget, the real TWI/AXP209.

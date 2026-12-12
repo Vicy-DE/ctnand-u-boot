@@ -21,18 +21,21 @@
 #     only the LED bits, then the four expected pin-function writes;
 #  3. with the plugin: a CPU exception in a script blinks the LEDs.
 #
-# usage: tests/qemu-leds/run.sh     exit 0 pass, 1 fail, 77 skipped
+# usage: tests/qemu-leds/run.sh [variant]   a ctnand-rr-bc-dbg* variant, default
+#        ctnand-rr-bc-dbg; exit 0 pass, 1 fail, 77 skipped
 # Environment: TEST_WORK, QEMU_PLUGIN_H, CROSS_COMPILE, and those of build.sh.
 set -uo pipefail
 UB=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$UB/tests/qemu-leds
-W=${TEST_WORK:-$UB/tests/work}/qemu-leds
-V=ctnand-rr-bc-dbg
+V=${1:-ctnand-rr-bc-dbg}
+W=${TEST_WORK:-$UB/tests/work}/qemu-leds/$V
 CROSS_COMPILE=${CROSS_COMPILE:-arm-linux-gnueabihf-}
 
 skip() { echo "SKIP  $*"; exit 77; }
 fail() { echo "FAIL  $*"; exit 1; }
 
+case $V in ctnand-rr-bc-dbg|ctnand-rr-bc-dbg-norr|ctnand-rr-bc-dbg-nobc|ctnand-rr-bc-dbg-nopreboot) ;;
+*) echo "usage: $0 [ctnand-rr-bc-dbg[-norr|-nobc|-nopreboot]]" >&2; exit 2 ;; esac
 command -v qemu-system-arm >/dev/null || skip "qemu-system-arm not found"
 qemu-system-arm -M help | grep -q '^cubieboard ' || skip "QEMU has no cubieboard machine"
 
@@ -110,10 +113,12 @@ run() {
 run tiny "$W/out/$V/tiny.scr" 150 'fastboot ended; idle'
 [ -z "$plugin" ] || run exc "$W/exc.scr" 90 'stopped after LED stage'
 
-python3 - "$W" "${plugin:+1}" <<'EOF'
+python3 - "$W" "${plugin:+1}" "$V" <<'EOF'
 import re, sys
-w, plugin = sys.argv[1], sys.argv[2] == "1"
+w, plugin, v = sys.argv[1], sys.argv[2] == "1", sys.argv[3]
 bad = 0
+# LED codes on QEMU (no NAND chip: no 10, 11, 12); -nobc has no boot counter
+full = [1, 2, 3, 4, 5, 6, 7] + ([] if v.endswith("-nobc") else [13, 14, 13]) + [8, 9, 15]
 
 
 def check(ok, what, detail=""):
@@ -124,10 +129,13 @@ def check(ok, what, detail=""):
 
 con = open(w + "/tiny.serial", errors="replace").read().replace("\r", "")
 stages = [int(s) for s in re.findall(r"ctnand-dbg: LED stage (\d+)", con)]
-check(stages == [3, 4, 5, 6, 7, 13, 14, 13, 8, 9, 15], "console: stages 3 4 5 6 7 13 14 13 8 9 15", stages)
+check(stages == full[2:], "console: stages %s" % " ".join(map(str, full[2:])), stages)
+check(("starting USB..." in con) != v.endswith("-nopreboot"),
+      "console: preboot 'usb start' %s" % ("not run" if v.endswith("-nopreboot") else "runs"))
 check("(FEL boot)" in con and "## Executing script at 43100000" in con,
       "console: FEL boot detected, bootcmd_fel sources 0x43100000")
-check("bootcount: cannot" not in con, "console: P9 reads and writes the emulated AXP209")
+check("bootcount: cannot" not in con, "console: %s" % ("no boot counter (P9 off)" if v.endswith("-nobc") else
+                                                     "P9 reads and writes the emulated AXP209"))
 order = ["ctnand tiny.scr: FEL script reached", "ctnand tiny.scr: dhcp, then ping 192.0.2.1",
          "ctnand tiny.scr: fastboot on the USB OTG port", "ctnand tiny.scr: fastboot ended; idle"]
 pos = [con.find(s) for s in order]
@@ -156,12 +164,12 @@ def codes(path):
 
 if plugin:
     c = codes(w + "/tiny.plugin")
-    check(c == [1, 2, 3, 4, 5, 6, 7, 13, 14, 13, 8, 9, 15],
-          "registers: LED codes 1 2 3 4 5 6 7 13 14 13 8 9 15 at 0x01c2090c (data) and "
+    check(c == full,
+          "registers: LED codes " + " ".join(map(str, full)) + " at 0x01c2090c (data) and "
           "0x01c208fc/900/904 (PH7, PH11, PH20/21 output)", c)
     c = codes(w + "/exc.plugin")
-    blink = c[13:]
-    check(c[:13] == [1, 2, 3, 4, 5, 6, 7, 13, 14, 13, 8, 9, 15] and len(blink) >= 6 and
+    blink = c[len(full):]
+    check(c[:len(full)] == full and len(blink) >= 6 and
           all(x == (0 if k % 2 == 0 else 15) for k, x in enumerate(blink)),
           "registers: after a CPU exception the LEDs blink (0, 15, 0, 15 ...; QEMU reads back 0, so 15)",
           c[:20])
