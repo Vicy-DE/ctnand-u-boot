@@ -34,8 +34,8 @@ CROSS_COMPILE=${CROSS_COMPILE:-arm-linux-gnueabihf-}
 skip() { echo "SKIP  $*"; exit 77; }
 fail() { echo "FAIL  $*"; exit 1; }
 
-case $V in ctnand-rr-bc-dbg|ctnand-rr-bc-dbg-norr|ctnand-rr-bc-dbg-nobc|ctnand-rr-bc-dbg-nopreboot) ;;
-*) echo "usage: $0 [ctnand-rr-bc-dbg[-norr|-nobc|-nopreboot]]" >&2; exit 2 ;; esac
+case $V in ctnand-rr-bc-dbg|ctnand-rr-bc-dbg-norr|ctnand-rr-bc-dbg-nobc|ctnand-rr-bc-dbg-nopreboot|ctnand-rr-bc-dbg-quiet) ;;
+*) echo "usage: $0 [ctnand-rr-bc-dbg[-norr|-nobc|-nopreboot|-quiet]]" >&2; exit 2 ;; esac
 command -v qemu-system-arm >/dev/null || skip "qemu-system-arm not found"
 qemu-system-arm -M help | grep -q '^cubieboard ' || skip "QEMU has no cubieboard machine"
 
@@ -129,7 +129,10 @@ def check(ok, what, detail=""):
 
 con = open(w + "/tiny.serial", errors="replace").read().replace("\r", "")
 stages = [int(s) for s in re.findall(r"ctnand-dbg: LED stage (\d+)", con)]
-check(stages == full[2:], "console: stages %s" % " ".join(map(str, full[2:])), stages)
+if v.endswith("-quiet"):
+    check(stages == [], "console: no stage lines (quiet build)", stages)
+else:
+    check(stages == full[2:], "console: stages %s" % " ".join(map(str, full[2:])), stages)
 check(("starting USB..." in con) != v.endswith("-nopreboot"),
       "console: preboot 'usb start' %s" % ("not run" if v.endswith("-nopreboot") else "runs"))
 check("(FEL boot)" in con and "## Executing script at 43100000" in con,

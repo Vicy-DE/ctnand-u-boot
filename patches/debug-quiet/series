@@ -1,0 +1,4 @@
+# DEBUG ONLY, after debug-leds/: the stage LEDs without console output
+# (variant ctnand-rr-bc-dbg-quiet, LED-CODES.md). A separate stack, so that
+# the other ctnand-rr-bc-dbg* builds keep their inputs and bytes.
+0001-sunxi-ctnand-stage-LEDs-without-console-output-debug.patch

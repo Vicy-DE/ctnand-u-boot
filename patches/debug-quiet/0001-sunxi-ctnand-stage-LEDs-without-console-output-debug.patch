@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Sat, 12 Dec 2026 02:14:47 +0100
+Subject: [PATCH] sunxi: ctnand: stage LEDs without console output (debug)
+
+DEBUG ONLY, on top of the stage LEDs. With CONFIG_CTNAND_STAGE_QUIET
+the stages are shown on the LEDs but not printed. The printed lines
+(serial and video console) delay the boot at every stage, among others
+right before the read-retry OTP sequence and around "usb start"; this
+build has the LED writes without those delays, to tell a timing
+effect from the other differences of the debug build.
+---
+ arch/arm/mach-sunxi/Kconfig | 8 ++++++++
+ board/sunxi/ctnand_stage.c  | 3 ++-
+ 2 files changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-sunxi/Kconfig b/arch/arm/mach-sunxi/Kconfig
+index a10d75a2178937aa83b176192f550f998d45c45a..edd464216db47752b9d76939d45e1221d0e6672e 100644
+--- a/arch/arm/mach-sunxi/Kconfig
++++ b/arch/arm/mach-sunxi/Kconfig
+@@ -1059,6 +1059,14 @@ config CTNAND_STAGE_LEDS
+ 	  instead of resetting the board. For boards without a serial
+ 	  console; the stages are listed in include/ctnand_stage.h.
+ 
++config CTNAND_STAGE_QUIET
++	bool "Do not print the boot stages on the console"
++	depends on CTNAND_STAGE_LEDS
++	help
++	  Debug builds only. Show the stages on the LEDs but do not print
++	  them, so that the boot runs with the timing of a build without
++	  the stage LEDs (no extra console output at each stage).
++
+ source "board/sunxi/Kconfig"
+ 
+ endif
+diff --git a/board/sunxi/ctnand_stage.c b/board/sunxi/ctnand_stage.c
+index 6d0725b39a019d79a08e9b88e194678286b7dffe..bce15bd896bcc5a3eb197cedf1b0126c3767888b 100644
+--- a/board/sunxi/ctnand_stage.c
++++ b/board/sunxi/ctnand_stage.c
+@@ -77,7 +77,8 @@ void ctnand_stage(unsigned int stage)
+ {
+ 	ct_led_write(stage & 0xf);
+ 	/* no console output before relocation and right after it */
+-	if (stage > CTNAND_STAGE_BOARD_INIT_R)
++	if (!IS_ENABLED(CONFIG_CTNAND_STAGE_QUIET) &&
++	    stage > CTNAND_STAGE_BOARD_INIT_R)
+ 		printf("ctnand-dbg: LED stage %u\n", stage);
+ }
+ 

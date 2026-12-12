@@ -59,6 +59,7 @@ DEBUG = {
     "ctnand-rr-bc-dbg-nobc": ("ctnand-rr", {}, {}),
     "ctnand-rr-bc-dbg-nopreboot": ("ctnand-rr-bc", {"CONFIG_PREBOOT": ""},
                                    {"preboot": "removed (isolation build): no 'usb start' before the autoboot"}),
+    "ctnand-rr-bc-dbg-quiet": ("ctnand-rr-bc", {"CONFIG_CTNAND_STAGE_QUIET": "y"}, {}),
 }
 
 

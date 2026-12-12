@@ -66,7 +66,7 @@ log() { echo "build.sh: $*"; }
 VARIANTS_BOARD="ctnand ctnand-rr ctnand-bc ctnand-rr-bc ctnand-t3"
 # DEBUG ONLY (LED-CODES.md): the shipped default with the boot stage on the
 # LEDs, and single-change isolation builds of it; never for a production image
-VARIANTS_DEBUG="ctnand-rr-bc-dbg ctnand-rr-bc-dbg-norr ctnand-rr-bc-dbg-nobc ctnand-rr-bc-dbg-nopreboot"
+VARIANTS_DEBUG="ctnand-rr-bc-dbg ctnand-rr-bc-dbg-norr ctnand-rr-bc-dbg-nobc ctnand-rr-bc-dbg-nopreboot ctnand-rr-bc-dbg-quiet"
 VARIANTS_ALL="$VARIANTS_BOARD $VARIANTS_DEBUG sandbox sandbox-rr-bc pristine"
 variant_spec() {
 	case $1 in
@@ -79,6 +79,7 @@ variant_spec() {
 	ctnand-rr-bc-dbg-norr) echo "Cubietruck_defconfig:P6 bootcount debug-leds:ctnand-bootcount.config ctnand-dbg-leds.config ctnand-dbg-norr.config" ;;
 	ctnand-rr-bc-dbg-nobc) echo "Cubietruck_defconfig:P6 bootcount debug-leds:ctnand-dbg-leds.config ctnand-dbg-nobc.config" ;;
 	ctnand-rr-bc-dbg-nopreboot) echo "Cubietruck_defconfig:P6 bootcount debug-leds:ctnand-bootcount.config ctnand-dbg-leds.config ctnand-dbg-nopreboot.config" ;;
+	ctnand-rr-bc-dbg-quiet) echo "Cubietruck_defconfig:P6 bootcount debug-leds debug-quiet:ctnand-bootcount.config ctnand-dbg-leds.config ctnand-dbg-quiet.config" ;;
 	sandbox)   echo "sandbox_defconfig:sandbox:sandbox-ctnand.config" ;;
 	sandbox-rr-bc) echo "sandbox_defconfig:P6 bootcount sandbox sandbox-bc:sandbox-ctnand.config sandbox-rr-bc.config" ;;
 	pristine)  echo "Cubietruck_defconfig:NONE:" ;;
@@ -96,6 +97,7 @@ variant_about() {
 	ctnand-rr-bc-dbg-norr) echo "DEBUG: ctnand-rr-bc-dbg, P6 read-retry set-up off" ;;
 	ctnand-rr-bc-dbg-nobc) echo "DEBUG: ctnand-rr-bc-dbg, boot counter (P9) off" ;;
 	ctnand-rr-bc-dbg-nopreboot) echo "DEBUG: ctnand-rr-bc-dbg, no preboot (usb start)" ;;
+	ctnand-rr-bc-dbg-quiet) echo "DEBUG: ctnand-rr-bc-dbg without console output (timing of ctnand-rr-bc)" ;;
 	sandbox)   echo "host sandbox build with a NAND emulator, for tests/ only" ;;
 	sandbox-rr-bc) echo "sandbox with P6, P9 and an emulated AXP209 data buffer, for tests/ only" ;;
 	pristine)  echo "unpatched tree, same fragments: warning baseline for tests/" ;;

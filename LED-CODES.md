@@ -82,6 +82,7 @@ and the rescue targets. Their `dhcp` is the first network traffic.
 | `ctnand-rr-bc-dbg-norr` | + P6 read-retry set-up off: no OTP read, no set-parameter command to the chip (P6's other changes stay) | no 10, 11 |
 | `ctnand-rr-bc-dbg-nobc` | + boot counter (P9) off: no I2C, no AXP209 access in U-Boot proper, no `altbootcmd` | no 13, 14 |
 | `ctnand-rr-bc-dbg-nopreboot` | + no preboot: no `usb start` | 6 and 7 at once |
+| `ctnand-rr-bc-dbg-quiet` | the LED stages without the `ctnand-dbg: LED stage` console lines, so the boot has the timing of `ctnand-rr-bc` | as `ctnand-rr-bc-dbg` |
 
 The SPL of each is the one of `ctnand-rr-bc` (`-nobc`: the one of
 `ctnand-rr`), byte for byte apart from the version string. Each `out/`
@@ -99,6 +100,27 @@ What to run next:
 | 0 | start over FEL (see "Code 0") | |
 | 8 | autoboot stopped (the string `ctnand` on the UART) | |
 | 9 | no FEL script (see "Code 9") | |
+
+## When `ctnand-rr-bc` stays dark but `ctnand-rr-bc-dbg` works
+
+The debug build differs from `ctnand-rr-bc` only by the LED writes, the
+console lines at each stage (a delay of up to a few ms each, also right
+before the read-retry OTP sequence and around `usb start`), 464 bytes more
+code (everything after it moves; the linker lists and the DTB alignment
+stay the same), and blinking instead of a reset on panic. In this order:
+
+1. `ctnand-rr-bc` with `tiny.scr` in the board state in which the debug build
+   worked. It works: the failure depends on the state the board was in
+   (the first FEL boot after the old system ran, or after a hang). It stays
+   dark: the binary makes the difference, go on with 2.
+2. `ctnand-rr-bc-dbg-quiet`. It stays dark (and shows where): the console
+   delays of the debug build hide a timing fault. It works: the LED writes
+   or the code layout hide it.
+
+The boot counter in AXP209 register 0x04 records whether a dark run got as
+far as P9: every start of `ctnand-rr-bc` or of a debug build with the
+counter adds 1 at stage 14 (with the magic 0xbc in 0x05); `-nobc` does not
+touch it. A dark run that left 0x04 unchanged stopped before stage 14.
 
 ## Quick test: U-Boot only, `tiny.scr`
 
