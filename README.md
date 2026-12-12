@@ -317,11 +317,13 @@ directly. The `ro` flag is what makes the attach read-only.
 | `ctnand-rr-bc` | base + P6 + P9 | **the shipped default** (u-boot-cubietruck-nand): read-retry and the boot counter; P6 is required |
 | `ctnand-bc` | base + P6 (if present) + P9 | the same bytes as `ctnand-rr-bc` when P6 is present; without P6 the boot counter alone |
 | `ctnand-t3` | base + P6 + P5 | bench test T3 only; never written to flash |
+| `ctnand-rr-bc-dbg` | `ctnand-rr-bc` + `patches/debug-leds/` | DEBUG: the boot stage of U-Boot proper on the four LEDs, for a board without a serial console ([LED-CODES.md](LED-CODES.md)); never written to flash |
+| `ctnand-rr-bc-dbg-norr`, `-nobc`, `-nopreboot` | `ctnand-rr-bc-dbg` with one change: P6 read-retry set-up off; boot counter off; no preboot (`usb start`) | DEBUG: isolation builds for the same bench ([LED-CODES.md](LED-CODES.md)) |
 | `sandbox` | base + T1 | host build for `tests/` |
 | `sandbox-rr-bc` | base + P6 + P9 + T1 + T2 | host build for `tests/`: the shipped combination, with the board's autoboot |
 | `pristine` | none | warning baseline for `tests/` |
 
-`./build.sh` builds the first five, `./build.sh --all` all eight,
+`./build.sh` builds the first five, `./build.sh --all` all twelve,
 `./build.sh --list` shows them. Without P6, `ctnand-rr`, `ctnand-rr-bc` and
 `sandbox-rr-bc` are skipped.
 
@@ -475,6 +477,11 @@ The two equivalence tests compare with the boot chain that is proven on the
 boards. Its binaries are not public; what a fresh clone reproduces instead,
 and what it skips, is in
 [tests/equivalence/README.md](tests/equivalence/README.md).
+
+`tests/qemu-leds/run.sh` (not part of `run-all.sh`) runs U-Boot proper of
+`ctnand-rr-bc-dbg` on QEMU's A10 `cubieboard`, started as `sunxi-fel` starts
+it, and checks the LED stages, the FEL script path and `tiny.scr`
+([LED-CODES.md](LED-CODES.md), "Offline check").
 
 ### Hardware-only
 

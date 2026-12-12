@@ -36,6 +36,14 @@ erases or programs the NAND. Stage 2 writes the NAND and is separated below.
   like any start; the installer should clear the counter
   (`i2cset -f -y 0 0x34 0x04 0`).
 
+## Without a serial console: where does a FEL start stop?
+
+The debug builds `ctnand-rr-bc-dbg*` show the stage of U-Boot proper on the
+four user LEDs, and `tiny.scr` answers on the LAN (DHCP, ping) and on USB
+(fastboot) once U-Boot has reached the FEL script. Codes, commands and what
+to run next: [LED-CODES.md](LED-CODES.md). These builds are RAM-only tools,
+like the stage 1 tests; never write them to the NAND.
+
 ## Stage 1: FEL, RAM only, no NAND writes
 
 Common start: board in FEL (FEL button), then
