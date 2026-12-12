@@ -91,6 +91,20 @@ SEQUENCES = {
         ("boot", FEL, "slot-a", 6, [LIMIT, "(FEL boot)", "ctnand-test: FEL script runs"],
          [ATTACH, "ctnand: FIT slot order"]),
     ]),
+    # first FEL boot after another system ran: whatever it left in the data
+    # buffer. With the magic, the highest count (0xff) stays 0xff and the
+    # FEL script still runs first (altbootcmd); without it, counting starts
+    # at 1. Neither skips the script.
+    "fel-leftover-with-magic": ("good-b-newer", [
+        ("set", {REG: 0xff, REG + 1: MAGIC}),
+        ("boot", FEL, "slot-a", 0xff, [LIMIT, "(FEL boot)", "ctnand-test: FEL script runs"],
+         [ATTACH, "ctnand: FIT slot order"]),
+    ]),
+    "fel-leftover-no-magic": ("good-b-newer", [
+        ("set", {REG: 0xff, REG + 1: 0x5a}),
+        ("boot", FEL, "slot-a", 1, ["(FEL boot)", "ctnand-test: FEL script runs"],
+         [LIMIT, ATTACH, "ctnand: FIT slot order"]),
+    ]),
 }
 
 
