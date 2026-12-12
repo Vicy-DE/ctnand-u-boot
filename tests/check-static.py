@@ -50,6 +50,21 @@ CHIP = 4096 * BLOCK
 PRODUCTION = ("ctnand", "ctnand-rr", "ctnand-bc", "ctnand-rr-bc")
 BOOTCOUNT = ("ctnand-bc", "ctnand-rr-bc")           # with P9
 READ_RETRY = ("ctnand-rr", "ctnand-rr-bc")          # P6 required
+# Debug builds (patches/debug-leds/, LED-CODES.md): each one is checked as the
+# production variant named here, except for the configuration and the
+# default environment variables it changes on purpose.
+DEBUG = {
+    "ctnand-rr-bc-dbg": ("ctnand-rr-bc", {}, {}),
+    "ctnand-rr-bc-dbg-norr": ("ctnand-rr-bc", {"CONFIG_NAND_HYNIX_H27UCG8T2ATR_READ_RETRY": None}, {}),
+    "ctnand-rr-bc-dbg-nobc": ("ctnand-rr", {}, {}),
+    "ctnand-rr-bc-dbg-nopreboot": ("ctnand-rr-bc", {"CONFIG_PREBOOT": ""},
+                                   {"preboot": "removed (isolation build): no 'usb start' before the autoboot"}),
+}
+
+
+def kind(v):
+    """the production variant whose checks apply to v"""
+    return DEBUG[v][0] if v in DEBUG else v
 
 results = []
 
@@ -165,12 +180,20 @@ def check_layout(v, cfg, env):
 
 # ---- config ---------------------------------------------------------------
 def check_config(v, cfg):
+    over = DEBUG[v][1] if v in DEBUG else {}
+
     def eq(sym, val, why=""):
+        if sym in over:
+            val, why = over[sym], "[debug isolation build]"
         check(cfg.get(sym) == val, "%s: %s=%s %s" % (v, sym, val if val is not None else "(unset)", why),
               "is %r" % cfg.get(sym))
 
     if v.startswith("sandbox"):
         return
+    eq("CONFIG_CTNAND_STAGE_LEDS", "y" if v in DEBUG else None,
+       "[debug LED stages: only in the ctnand-rr-bc-dbg* builds]")
+    for sym in over:
+        eq(sym, over[sym])
     eq("CONFIG_NAND_BBT_READONLY", "y", "[P4]")
     eq("CONFIG_ENV_IS_NOWHERE", "y")
     others = [k for k, x in cfg.items() if k.startswith("CONFIG_ENV_IS_IN_") and x == "y"]
@@ -202,14 +225,14 @@ def check_config(v, cfg):
         check(test == "y", "%s: test SPL switch set (T3 only)" % v)
     else:
         check(test is None, "%s: test SPL switch [P5] not set" % v)
-    if v in BOOTCOUNT:
+    if kind(v) in BOOTCOUNT:
         eq("CONFIG_BOOTCOUNT_LIMIT", "y", "[P9]")
         eq("CONFIG_BOOTCOUNT_AXP209", "y", "[P9]")
         eq("CONFIG_BOOTCOUNT_AXP209_REG", "0x04", "[P9, i2cset ... 0x04 0 in Linux]")
         eq("CONFIG_BOOTCOUNT_BOOTLIMIT", "3", "[P9]")
-    elif v in PRODUCTION:
+    elif kind(v) in PRODUCTION:
         eq("CONFIG_BOOTCOUNT_LIMIT", None)
-    if v in READ_RETRY:
+    if kind(v) in READ_RETRY:
         eq("CONFIG_NAND_HYNIX_H27UCG8T2ATR_READ_RETRY", "y", "[P6]")
 
 
@@ -354,7 +377,7 @@ def check_env(v, env, dup, cfg):
           "echo '(FEL boot)'; source ${fel_scriptaddr}; fi" and env.get("scriptaddr") == "0x43100000",
           "%s: FEL: bootcmd_fel sources the script that sunxi-fel passed (fel_scriptaddr), scriptaddr 0x43100000 "
           "(README)" % v)
-    if v in BOOTCOUNT:
+    if kind(v) in BOOTCOUNT:
         alt = [s.strip() for s in env.get("altbootcmd", "").split(";")]
         check(alt[1:] == ["run bootcmd_fel", "run ctnand_slots", "setenv boot_targets ubifs0alt",
                           "run distro_bootcmd", "run ctnand_rescue"],
@@ -368,6 +391,9 @@ def check_env(v, env, dup, cfg):
               fs.count("ubi part") == 1 and fs.count("ubifsmount") == 1,
               "%s: altbootcmd scans extlinux-prev.conf, then extlinux.conf, on one mount" % v, confs)
         check(env.get("bootlimit") == "3", "%s: bootlimit=3" % v)
+    if v in DEBUG:
+        check(env.get("preboot") == (None if "preboot" in DEBUG[v][2] else "usb start"),
+              "%s: preboot is that of the variant (debug build)" % v, env.get("preboot"))
 
 
 # ---- environment diff ---------------------------------------------------------
@@ -395,11 +421,12 @@ ENV_CHANGES = {
 
 def check_env_diff(v, env, show):
     # ctnand-rr-bc did not exist at the baseline; it has the environment of ctnand-bc
-    base = os.path.join(UB, "tests", "env-baseline", "ctnand-bc" if v in BOOTCOUNT else "ctnand")
+    base = os.path.join(UB, "tests", "env-baseline", "ctnand-bc" if kind(v) in BOOTCOUNT else "ctnand")
     old, _ = env_file(base)
     changed = sorted(k for k in set(old) | set(env) if old.get(k) != env.get(k))
-    unexplained = [k for k in changed if k not in ENV_CHANGES]
-    stale = [k for k in ENV_CHANGES if k not in changed and (k in old or k in env)]
+    explained = dict(ENV_CHANGES, **(DEBUG[v][2] if v in DEBUG else {}))
+    unexplained = [k for k in changed if k not in explained]
+    stale = [k for k in explained if k not in changed and (k in old or k in env)]
     check(not unexplained and not stale,
           "%s: default environment vs %s: %d variables differ, each one explained" % (v, ENV_BASELINE, len(changed)),
           {"unexplained": unexplained, "explained, but equal": stale})
@@ -407,7 +434,7 @@ def check_env_diff(v, env, show):
         print("env-diff %s -> this build (%s):" % (ENV_BASELINE, v))
         for k in changed:
             sign = "+" if k not in old else "-" if k not in env else "~"
-            print("  %s %-20s %s" % (sign, k, ENV_CHANGES.get(k, "NOT EXPLAINED")))
+            print("  %s %-20s %s" % (sign, k, explained.get(k, "NOT EXPLAINED")))
 
 
 # ---- DTB -------------------------------------------------------------------

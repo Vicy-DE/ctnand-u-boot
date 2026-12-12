@@ -9,7 +9,8 @@ usage() {
 	cat <<'EOT'
 usage: ./build.sh [variant...]     build the named variants (default: the four
                                    board variants)
-       ./build.sh --all            board variants, sandbox and pristine
+       ./build.sh --all            board variants, debug variants, sandbox
+                                   and pristine
        ./build.sh --list           show the variants and what they contain
        ./build.sh -h | --help      this text
 
@@ -63,7 +64,10 @@ log() { echo "build.sh: $*"; }
 # A stack is a directory of patches/ with a series file. "P6" is the
 # read-retry patch, "P6?" the same if the file exists. NONE: no patch at all.
 VARIANTS_BOARD="ctnand ctnand-rr ctnand-bc ctnand-rr-bc ctnand-t3"
-VARIANTS_ALL="$VARIANTS_BOARD sandbox sandbox-rr-bc pristine"
+# DEBUG ONLY (LED-CODES.md): the shipped default with the boot stage on the
+# LEDs, and single-change isolation builds of it; never for a production image
+VARIANTS_DEBUG="ctnand-rr-bc-dbg ctnand-rr-bc-dbg-norr ctnand-rr-bc-dbg-nobc ctnand-rr-bc-dbg-nopreboot"
+VARIANTS_ALL="$VARIANTS_BOARD $VARIANTS_DEBUG sandbox sandbox-rr-bc pristine"
 variant_spec() {
 	case $1 in
 	ctnand)    echo "Cubietruck_defconfig::" ;;
@@ -71,6 +75,10 @@ variant_spec() {
 	ctnand-bc) echo "Cubietruck_defconfig:P6? bootcount:ctnand-bootcount.config" ;;
 	ctnand-rr-bc) echo "Cubietruck_defconfig:P6 bootcount:ctnand-bootcount.config" ;;
 	ctnand-t3) echo "Cubietruck_defconfig:P6? spl-test:ctnand-t3-test.config" ;;
+	ctnand-rr-bc-dbg) echo "Cubietruck_defconfig:P6 bootcount debug-leds:ctnand-bootcount.config ctnand-dbg-leds.config" ;;
+	ctnand-rr-bc-dbg-norr) echo "Cubietruck_defconfig:P6 bootcount debug-leds:ctnand-bootcount.config ctnand-dbg-leds.config ctnand-dbg-norr.config" ;;
+	ctnand-rr-bc-dbg-nobc) echo "Cubietruck_defconfig:P6 bootcount debug-leds:ctnand-dbg-leds.config ctnand-dbg-nobc.config" ;;
+	ctnand-rr-bc-dbg-nopreboot) echo "Cubietruck_defconfig:P6 bootcount debug-leds:ctnand-bootcount.config ctnand-dbg-leds.config ctnand-dbg-nopreboot.config" ;;
 	sandbox)   echo "sandbox_defconfig:sandbox:sandbox-ctnand.config" ;;
 	sandbox-rr-bc) echo "sandbox_defconfig:P6 bootcount sandbox sandbox-bc:sandbox-ctnand.config sandbox-rr-bc.config" ;;
 	pristine)  echo "Cubietruck_defconfig:NONE:" ;;
@@ -84,6 +92,10 @@ variant_about() {
 	ctnand-bc) echo "base [+ P6] + boot counter P9 (optional feature)" ;;
 	ctnand-rr-bc) echo "base + P6 read-retry + P9 boot counter: the shipped default" ;;
 	ctnand-t3) echo "base [+ P6] + P5: TEST SPL that loads U-Boot from NAND when FEL-started (bench T3 only)" ;;
+	ctnand-rr-bc-dbg) echo "DEBUG: ctnand-rr-bc + boot stage on the LEDs (LED-CODES.md)" ;;
+	ctnand-rr-bc-dbg-norr) echo "DEBUG: ctnand-rr-bc-dbg, P6 read-retry set-up off" ;;
+	ctnand-rr-bc-dbg-nobc) echo "DEBUG: ctnand-rr-bc-dbg, boot counter (P9) off" ;;
+	ctnand-rr-bc-dbg-nopreboot) echo "DEBUG: ctnand-rr-bc-dbg, no preboot (usb start)" ;;
 	sandbox)   echo "host sandbox build with a NAND emulator, for tests/ only" ;;
 	sandbox-rr-bc) echo "sandbox with P6, P9 and an emulated AXP209 data buffer, for tests/ only" ;;
 	pristine)  echo "unpatched tree, same fragments: warning baseline for tests/" ;;
@@ -93,6 +105,8 @@ variant_about() {
 have_p6() { [ -f "$P6" ]; }
 
 is_sandbox() { case $1 in sandbox*) return 0 ;; *) return 1 ;; esac; }
+
+is_debug() { case " $VARIANTS_DEBUG " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 
@@ -237,11 +251,20 @@ build_variant() { # variant jobs
 		apply_patch "$src" "$p"
 	done
 
-	# P6 adds its own Kconfig switches: enable every bool it introduces
-	local rrfrag=$src/ctnand-p6.config
+	# P6 adds its own Kconfig switches: enable every bool it introduces,
+	# except one that a fragment of the variant switches off (isolation
+	# builds)
+	local rrfrag=$src/ctnand-p6.config sym
 	if [ "$with_p6" = 1 ]; then
-		patch_new_bools "$P6" | sed 's/^/CONFIG_/; s/$/=y/' > "$rrfrag"
-		[ -s "$rrfrag" ] || log "note: P6 adds no bool Kconfig symbol"
+		: > "$rrfrag"
+		for sym in $(patch_new_bools "$P6"); do
+			if grep -qxF "# CONFIG_$sym is not set" "${flist[@]}"; then
+				log "$v: CONFIG_$sym of P6 stays off (variant fragment)"
+				continue
+			fi
+			echo "CONFIG_$sym=y" >> "$rrfrag"
+		done
+		[ -s "$rrfrag" ] || log "note: no P6 bool Kconfig symbol enabled"
 		flist+=("$rrfrag")
 	fi
 
@@ -306,7 +329,12 @@ build_variant() { # variant jobs
 		cp "$src/scripts/checkpatch.pl" "$src/scripts/spelling.txt" \
 		   "$src/scripts/const_structs.checkpatch" "$src/.checkpatch.conf" "$out/checkpatch/" ;;
 	*)
-		collect_arm "$src" "$out" "$binman" ;;
+		collect_arm "$src" "$out" "$binman"
+		if is_debug "$v"; then
+			# the FEL test script of LED-CODES.md, made with this tree's mkimage
+			"$src/tools/mkimage" -A arm -O linux -T script -C none -n "ctnand tiny.scr" \
+				-d "$HERE/tests/bench/tiny.cmd" "$out/tiny.scr" >/dev/null
+		fi ;;
 	esac
 	manifest "$v" "$src" "$out" "$id" "$with_p6"
 	[ "${KEEP_BUILD:-0}" = 1 ] || rm -rf "$src"
@@ -360,7 +388,14 @@ manifest() { # variant src out id with_p6
 		echo "source_date    $SOURCE_DATE_EPOCH"
 		if is_sandbox "$v"; then echo "compiler       $(gcc --version | head -n1)"
 		else echo "compiler       $("${CROSS_COMPILE}gcc" --version | head -n1)"; fi
-		echo "read_retry     $([ "$with_p6" = 1 ] && echo "yes (P6)" || echo no)"
+		if [ "$with_p6" = 1 ] && [ -s "$src/ctnand-p6.config" ]; then
+			echo "read_retry     yes (P6)"
+		elif [ "$with_p6" = 1 ]; then
+			echo "read_retry     no (P6 applied, its options off by a variant fragment)"
+		else
+			echo "read_retry     no"
+		fi
+		is_debug "$v" && echo "debug          YES: boot stage on the LEDs (LED-CODES.md); not for a production image"
 		if [ -f "$out/.sizes" ]; then
 			read -r spl max img limit < "$out/.sizes"
 			echo "spl_size       $spl of $max B ($((max - spl)) free)"
@@ -381,7 +416,7 @@ manifest() { # variant src out id with_p6
 		done < "$src/ctnand-inputs.txt"
 		echo
 		echo "# outputs (sha256, size)"
-		for f in "$out"/*.bin "$out"/*.img "$out"/u-boot "$out"/u-boot.dtb "$out"/u-boot-initial-env; do
+		for f in "$out"/*.bin "$out"/*.img "$out"/u-boot "$out"/u-boot.dtb "$out"/u-boot-initial-env "$out"/*.scr; do
 			if [ -f "$f" ]; then
 				printf '%s  %9d  %s\n' "$(sha "$f")" "$(stat -c %s "$f")" "$(basename "$f")"
 			fi
@@ -396,7 +431,7 @@ for arg; do
 	-h|--help) usage; exit 0 ;;
 	--list)
 		for v in $VARIANTS_ALL; do
-			printf '%-14s %s\n' "$v" "$(variant_about "$v")"
+			printf '%-27s %s\n' "$v" "$(variant_about "$v")"
 		done
 		if have_p6; then echo "P6: $P6"
 		else echo "P6: not present ($P6); ctnand-rr, ctnand-rr-bc and sandbox-rr-bc are skipped"; fi

@@ -1,0 +1,5 @@
+# DEBUG ONLY: the boot stage of U-Boot proper on the four Cubietruck LEDs,
+# for boards without a serial console (LED-CODES.md). Applied after the base
+# series, P6 and bootcount/ by the ctnand-rr-bc-dbg* variants of build.sh;
+# never part of a production variant (tests/check-static.py checks that).
+0001-sunxi-ctnand-show-the-boot-stage-on-the-Cubietruck-L.patch

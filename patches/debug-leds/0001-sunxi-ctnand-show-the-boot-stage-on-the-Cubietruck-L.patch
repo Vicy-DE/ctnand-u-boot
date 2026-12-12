@@ -1,0 +1,494 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Sat, 12 Dec 2026 01:05:34 +0100
+Subject: [PATCH] sunxi: ctnand: show the boot stage on the Cubietruck LEDs
+ (debug)
+
+DEBUG ONLY, never in a production build. A Cubietruck without a serial
+console that hangs after "Starting U-Boot" shows nothing. With
+CONFIG_CTNAND_STAGE_LEDS, U-Boot proper writes a 4-bit stage number to
+the four user LEDs (PH21 blue bit 0, PH20 orange bit 1, PH11 white
+bit 2, PH7 green bit 3, active high) at fixed points between its entry
+and the FEL boot script:
+
+  1 board_init_f      5 main_loop          9 bootcmd/altbootcmd runs
+  2 board_init_r      6 before preboot    10 P6: OTP read starts
+  3 before nand_init  7 after preboot     11 P6: OTP read done
+  4 after nand_init   8 boot counter done 12 nand_scan_ident done
+ 13 P9: AXP209 probe and read
+ 14 P9: AXP209 write
+ 15 sourcing the script that sunxi-fel passed (fel_scriptaddr)
+
+The order on a FEL boot is 1 2 3 10 11 12 4 5 6 7 13 14 13 8 9 15:
+bootcount_inc() and then bootcount_error() each read the counter, and
+8 stays on during the autoboot delay.
+
+The LEDs are written through the PIO registers of port H directly
+(0x01c208fc config, 0x01c2090c data, from the gpio.h definitions; a
+build-time check compares them with the A20 manual), so the first stage
+works before relocation and driver model, and the code uses no global
+or static variable. hang() and panic(), and with it a CPU exception,
+blink the last stage instead of resetting the board, so that a failed
+init step or a crash can be told from a stage that never returns, and a
+reset does not wipe the LEDs. From stage 3 on, the stage is also printed
+on the console.
+
+The SPL is not changed (CONFIG_IS_ENABLED, and the object is built for
+U-Boot proper only).
+---
+ arch/arm/mach-sunxi/Kconfig          |  13 ++++
+ board/sunxi/Makefile                 |   1 +
+ board/sunxi/ctnand_stage.c           | 100 +++++++++++++++++++++++++++
+ cmd/source.c                         |   4 ++
+ common/autoboot.c                    |   4 ++
+ common/board_f.c                     |   2 +
+ common/board_r.c                     |   4 ++
+ common/main.c                        |   7 +-
+ drivers/bootcount/bootcount_axp209.c |   3 +
+ drivers/mtd/nand/raw/nand_hynix_rr.c |   3 +
+ drivers/mtd/nand/raw/sunxi_nand.c    |   3 +
+ include/ctnand_stage.h               |  45 ++++++++++++
+ lib/hang.c                           |   2 +
+ lib/panic.c                          |   2 +
+ 14 files changed, 192 insertions(+), 1 deletion(-)
+ create mode 100644 board/sunxi/ctnand_stage.c
+ create mode 100644 include/ctnand_stage.h
+
+diff --git a/arch/arm/mach-sunxi/Kconfig b/arch/arm/mach-sunxi/Kconfig
+index dbe6005daab1448e507bafc5d25e008841bc17c3..a10d75a2178937aa83b176192f550f998d45c45a 100644
+--- a/arch/arm/mach-sunxi/Kconfig
++++ b/arch/arm/mach-sunxi/Kconfig
+@@ -1046,6 +1046,19 @@ config BLUETOOTH_DT_DEVICE_FIXUP
+ 	  The used address is "bdaddr" if set, and "ethaddr" with the LSB
+ 	  flipped elsewise.
+ 
++config CTNAND_STAGE_LEDS
++	bool "Cubietruck: show the boot stage on the four user LEDs (debug)"
++	depends on MACH_SUN7I
++	help
++	  Debug builds only. U-Boot proper shows a 4-bit stage number on
++	  the four user LEDs of the Cubietruck (PH21 blue bit 0, PH20
++	  orange bit 1, PH11 white bit 2, PH7 green bit 3) at fixed points
++	  between its entry and the FEL boot script, through the PIO
++	  registers directly, so that it works before driver model is up.
++	  hang() and panic() (also a CPU exception) blink the last stage
++	  instead of resetting the board. For boards without a serial
++	  console; the stages are listed in include/ctnand_stage.h.
++
+ source "board/sunxi/Kconfig"
+ 
+ endif
+diff --git a/board/sunxi/Makefile b/board/sunxi/Makefile
+index d96b7897b6c6dbe1c7ea5c09c85ee18fe0e3b2df..f4b662c323972b41e26cda85ceb173e4230edb6f 100644
+--- a/board/sunxi/Makefile
++++ b/board/sunxi/Makefile
+@@ -12,3 +12,4 @@ obj-$(CONFIG_MACH_SUN4I)	+= dram_sun4i_auto.o
+ obj-$(CONFIG_MACH_SUN5I)	+= dram_sun5i_auto.o
+ obj-$(CONFIG_MACH_SUN7I)	+= dram_sun5i_auto.o
+ obj-$(CONFIG_CHIP_DIP_SCAN)	+= chip.o
++obj-$(CONFIG_$(SPL_TPL_)CTNAND_STAGE_LEDS)	+= ctnand_stage.o
+diff --git a/board/sunxi/ctnand_stage.c b/board/sunxi/ctnand_stage.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..6d0725b39a019d79a08e9b88e194678286b7dffe
+--- /dev/null
++++ b/board/sunxi/ctnand_stage.c
+@@ -0,0 +1,100 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Debug builds only: the boot stage of U-Boot proper on the four user LEDs
++ * of the Cubietruck, for boards without a serial console. The stage numbers
++ * are in include/ctnand_stage.h.
++ *
++ * The LEDs are driven through the PIO registers of port H directly, so this
++ * works before relocation, before driver model and without the GPIO driver.
++ * It uses no global or static variable. The LEDs are active high.
++ *
++ * Copyright (C) 2026 Vicy-DE <maier_victor@web.de>
++ */
++
++#include <common.h>
++#include <ctnand_stage.h>
++#include <init.h>
++#include <asm/io.h>
++#include <asm/arch/gpio.h>
++#include <linux/bitops.h>
++#include <linux/delay.h>
++
++/* Port H pin of code bit 0..3: blue, orange, white, green */
++static const u8 ct_led_pin[4] = { 21, 20, 11, 7 };
++
++static struct sunxi_gpio *ct_port_h(void)
++{
++	/* the register addresses of port H in the A20 user manual */
++	BUILD_BUG_ON(SUNXI_PIO_BASE + SUNXI_GPIO_H * sizeof(struct sunxi_gpio) !=
++		     0x01c208fc);
++	BUILD_BUG_ON(offsetof(struct sunxi_gpio, dat) != 0x10);
++
++	return BANK_TO_GPIO(SUNXI_GPIO_H);
++}
++
++static u32 ct_led_bits(unsigned int code)
++{
++	u32 bits = 0;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(ct_led_pin); i++)
++		if (code & BIT(i))
++			bits |= BIT(ct_led_pin[i]);
++
++	return bits;
++}
++
++static void ct_led_write(unsigned int code)
++{
++	struct sunxi_gpio *ph = ct_port_h();
++	int i;
++
++	/* the level first, then the output function: no glitch */
++	clrsetbits_le32(&ph->dat, ct_led_bits(0xf), ct_led_bits(code));
++	for (i = 0; i < ARRAY_SIZE(ct_led_pin); i++) {
++		unsigned int pin = ct_led_pin[i];
++
++		clrsetbits_le32(&ph->cfg[GPIO_CFG_INDEX(pin)],
++				0xf << GPIO_CFG_OFFSET(pin),
++				SUNXI_GPIO_OUTPUT << GPIO_CFG_OFFSET(pin));
++	}
++}
++
++static unsigned int ct_led_read(void)
++{
++	u32 dat = readl(&ct_port_h()->dat);
++	unsigned int code = 0;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(ct_led_pin); i++)
++		if (dat & BIT(ct_led_pin[i]))
++			code |= BIT(i);
++
++	return code;
++}
++
++void ctnand_stage(unsigned int stage)
++{
++	ct_led_write(stage & 0xf);
++	/* no console output before relocation and right after it */
++	if (stage > CTNAND_STAGE_BOARD_INIT_R)
++		printf("ctnand-dbg: LED stage %u\n", stage);
++}
++
++/* From hang() and panic(): blink the code that the LEDs show, forever */
++void ctnand_stage_hang(void)
++{
++	unsigned int code = ct_led_read();
++
++	if (!code)
++		code = 0xf;
++	printf("ctnand-dbg: stopped after LED stage %u, blinking\n", code);
++	/* hang() may come before the timer is set up */
++	timer_init();
++	for (;;) {
++		ct_led_write(0);
++		mdelay(250);
++		ct_led_write(code);
++		mdelay(250);
++	}
++}
+diff --git a/cmd/source.c b/cmd/source.c
+index 698d9f86d9652f264c5e749ec616f25d9b90309d..4fe1c934c9275dfcbc5093761af530aac4ac8e3b 100644
+--- a/cmd/source.c
++++ b/cmd/source.c
+@@ -16,6 +16,7 @@
+ 
+ #include <common.h>
+ #include <command.h>
++#include <ctnand_stage.h>
+ #include <env.h>
+ #include <image.h>
+ #include <log.h>
+@@ -184,6 +185,9 @@ static int do_source(struct cmd_tbl *cmdtp, int flag, int argc,
+ 	}
+ 
+ 	printf ("## Executing script at %08lx\n", addr);
++	if (IS_ENABLED(CONFIG_CTNAND_STAGE_LEDS) && env_get("fel_scriptaddr") &&
++	    addr == env_get_hex("fel_scriptaddr", 0))
++		ctnand_stage(CTNAND_STAGE_FEL_SCRIPT);
+ 	rcode = image_source_script(addr, fit_uname);
+ 	return rcode;
+ }
+diff --git a/common/autoboot.c b/common/autoboot.c
+index ea44fdf6add9904e2006610d9b8ed7063573aa3f..095602dfee6180fdbe9f3b810ad5f587caa347fb 100644
+--- a/common/autoboot.c
++++ b/common/autoboot.c
+@@ -10,6 +10,7 @@
+ #include <cli.h>
+ #include <command.h>
+ #include <console.h>
++#include <ctnand_stage.h>
+ #include <env.h>
+ #include <fdtdec.h>
+ #include <hash.h>
+@@ -472,6 +473,8 @@ const char *bootdelay_process(void)
+ 		s = env_get("altbootcmd");
+ 	else
+ 		s = env_get("bootcmd");
++	/* bootcount_error() has read the counter a second time */
++	ctnand_stage(CTNAND_STAGE_BOOTCOUNT_DONE);
+ 
+ 	if (IS_ENABLED(CONFIG_OF_CONTROL))
+ 		process_fdt_options(gd->fdt_blob);
+@@ -494,6 +497,7 @@ void autoboot_command(const char *s)
+ 		if (lock)
+ 			prev = disable_ctrlc(1); /* disable Ctrl-C checking */
+ 
++		ctnand_stage(CTNAND_STAGE_AUTOBOOT);
+ 		run_command_list(s, -1, 0);
+ 
+ 		if (lock)
+diff --git a/common/board_f.c b/common/board_f.c
+index e6117a7ba5e17c270aa8a435a4efb1aae1bca1b0..edeae659e858eae2c2ac54e358ba2db5bebea51d 100644
+--- a/common/board_f.c
++++ b/common/board_f.c
+@@ -14,6 +14,7 @@
+ #include <bootstage.h>
+ #include <clock_legacy.h>
+ #include <console.h>
++#include <ctnand_stage.h>
+ #include <cpu.h>
+ #include <cpu_func.h>
+ #include <cyclic.h>
+@@ -975,6 +976,7 @@ static const init_fnc_t init_sequence_f[] = {
+ 
+ void board_init_f(ulong boot_flags)
+ {
++	ctnand_stage(CTNAND_STAGE_BOARD_INIT_F);
+ 	gd->flags = boot_flags;
+ 	gd->have_console = 0;
+ 
+diff --git a/common/board_r.c b/common/board_r.c
+index f7fb7df54a038ef4e9e57dc474e6e6239d8c16b4..18a58a58a8318f6641a8225e9350ca68265700fc 100644
+--- a/common/board_r.c
++++ b/common/board_r.c
+@@ -30,6 +30,7 @@
+ #include <binman.h>
+ #include <command.h>
+ #include <console.h>
++#include <ctnand_stage.h>
+ #include <dm.h>
+ #include <env.h>
+ #include <env_internal.h>
+@@ -381,9 +382,11 @@ static int initr_flash(void)
+ /* go init the NAND */
+ static int initr_nand(void)
+ {
++	ctnand_stage(CTNAND_STAGE_NAND_INIT);
+ 	puts("NAND:  ");
+ 	nand_init();
+ 	printf("%lu MiB\n", nand_size() / 1024);
++	ctnand_stage(CTNAND_STAGE_NAND_DONE);
+ 	return 0;
+ }
+ #endif
+@@ -799,6 +802,7 @@ static init_fnc_t init_sequence_r[] = {
+ 
+ void board_init_r(gd_t *new_gd, ulong dest_addr)
+ {
++	ctnand_stage(CTNAND_STAGE_BOARD_INIT_R);
+ 	/*
+ 	 * Set up the new global data pointer. So far only x86 does this
+ 	 * here.
+diff --git a/common/main.c b/common/main.c
+index 682f3359ea382088ac6a682fdeff8a09303a2652..0118c77a0501e05f45836ae2bb53f4e2ea905afc 100644
+--- a/common/main.c
++++ b/common/main.c
+@@ -12,6 +12,7 @@
+ #include <cli.h>
+ #include <command.h>
+ #include <console.h>
++#include <ctnand_stage.h>
+ #include <env.h>
+ #include <init.h>
+ #include <net.h>
+@@ -41,6 +42,7 @@ void main_loop(void)
+ {
+ 	const char *s;
+ 
++	ctnand_stage(CTNAND_STAGE_MAIN_LOOP);
+ 	bootstage_mark_name(BOOTSTAGE_ID_MAIN_LOOP, "main_loop");
+ 
+ 	if (IS_ENABLED(CONFIG_VERSION_VARIABLE))
+@@ -48,8 +50,11 @@ void main_loop(void)
+ 
+ 	cli_init();
+ 
+-	if (IS_ENABLED(CONFIG_USE_PREBOOT))
++	if (IS_ENABLED(CONFIG_USE_PREBOOT)) {
++		ctnand_stage(CTNAND_STAGE_PREBOOT);
+ 		run_preboot_environment_command();
++		ctnand_stage(CTNAND_STAGE_PREBOOT_DONE);
++	}
+ 
+ 	if (IS_ENABLED(CONFIG_UPDATE_TFTP))
+ 		update_tftp(0UL, NULL, NULL);
+diff --git a/drivers/bootcount/bootcount_axp209.c b/drivers/bootcount/bootcount_axp209.c
+index 0b41bbfd40a49ebaa20d89fc27c2eb1993357de1..dd670834749b9839084ecb45f0ffc41b3e65ffec 100644
+--- a/drivers/bootcount/bootcount_axp209.c
++++ b/drivers/bootcount/bootcount_axp209.c
+@@ -9,6 +9,7 @@
+ 
+ #include <common.h>
+ #include <bootcount.h>
++#include <ctnand_stage.h>
+ #include <asm/arch/pmic_bus.h>
+ 
+ #define BC_REG_COUNT	CONFIG_BOOTCOUNT_AXP209_REG
+@@ -19,6 +20,7 @@ void bootcount_store(ulong count)
+ {
+ 	u8 val = count > 0xff ? 0xff : count;
+ 
++	ctnand_stage(CTNAND_STAGE_BOOTCOUNT_STORE);
+ 	if (pmic_bus_init() ||
+ 	    pmic_bus_write(BC_REG_COUNT, val) ||
+ 	    pmic_bus_write(BC_REG_MAGIC, BC_MAGIC))
+@@ -29,6 +31,7 @@ ulong bootcount_load(void)
+ {
+ 	u8 magic, count;
+ 
++	ctnand_stage(CTNAND_STAGE_BOOTCOUNT_LOAD);
+ 	if (pmic_bus_init() ||
+ 	    pmic_bus_read(BC_REG_MAGIC, &magic) ||
+ 	    pmic_bus_read(BC_REG_COUNT, &count)) {
+diff --git a/drivers/mtd/nand/raw/nand_hynix_rr.c b/drivers/mtd/nand/raw/nand_hynix_rr.c
+index bc183deb11171f559d927f38d3af90b02de489d5..0c4e5b76d306c37c1ebc911ab68616c035385d84 100644
+--- a/drivers/mtd/nand/raw/nand_hynix_rr.c
++++ b/drivers/mtd/nand/raw/nand_hynix_rr.c
+@@ -19,6 +19,7 @@
+  * Copyright (C) 2026 Vicy-DE <maier_victor@web.de>
+  */
+ #include <common.h>
++#include <ctnand_stage.h>
+ #include <linux/delay.h>
+ #include <linux/errno.h>
+ #include <linux/mtd/rawnand.h>
+@@ -160,8 +161,10 @@ int nand_hynix_h27ucg8t2atr_rr_init(struct nand_chip *chip)
+ 
+ 	memset(&hrr, 0, sizeof(hrr));	/* this chip from now on */
+ 
++	ctnand_stage(CTNAND_STAGE_RR_OTP);
+ 	ret = hynix_rr_init_chip(&io, hrr.raw, hrr.raw + HYNIX_RR_HDR_BYTES,
+ 				 &hrr.table, &res);
++	ctnand_stage(CTNAND_STAGE_RR_OTP_DONE);
+ 	if (ret) {
+ 		printf(HRR_TAG " NOT enabled: %s (%d, %u attempts, header %02x %02x, intact copies %02x)\n",
+ 		       ret == -EBADMSG ? hynix_rr_verdict_str(res.info.verdict) :
+diff --git a/drivers/mtd/nand/raw/sunxi_nand.c b/drivers/mtd/nand/raw/sunxi_nand.c
+index 7153eac4c7ee79781d870d6b97ee14819b163cb0..5b8a52a99dcebf306b05279458961e03b423cfd8 100644
+--- a/drivers/mtd/nand/raw/sunxi_nand.c
++++ b/drivers/mtd/nand/raw/sunxi_nand.c
+@@ -25,6 +25,7 @@
+  */
+ 
+ #include <common.h>
++#include <ctnand_stage.h>
+ #include <fdtdec.h>
+ #include <malloc.h>
+ #include <memalign.h>
+@@ -1727,6 +1728,8 @@ static int sunxi_nand_chip_init(int node, struct sunxi_nfc *nfc, int devnum)
+ 	if (ret)
+ 		return ret;
+ 
++	ctnand_stage(CTNAND_STAGE_NAND_IDENT_DONE);
++
+ 	if (nand->bbt_options & NAND_BBT_USE_FLASH)
+ 		nand->bbt_options |= NAND_BBT_NO_OOB;
+ 
+diff --git a/include/ctnand_stage.h b/include/ctnand_stage.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b5e91e5f1ae09954dce01f471d4deb2b87ede88
+--- /dev/null
++++ b/include/ctnand_stage.h
+@@ -0,0 +1,45 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++/*
++ * Debug builds only: the boot stage of U-Boot proper on the four user LEDs
++ * of the Cubietruck (CONFIG_CTNAND_STAGE_LEDS). The LEDs show the stage
++ * number in binary: bit 0 PH21 blue, bit 1 PH20 orange, bit 2 PH11 white,
++ * bit 3 PH7 green. hang() and panic() (also a CPU exception) blink the last
++ * stage instead of resetting the board.
++ *
++ * Order on a FEL boot of the shipped variant (13 twice: bootcount_inc() and
++ * bootcount_error() each read the counter):
++ *   1 2 3 10 11 12 4 5 6 7 13 14 13 8 9 15
++ *
++ * Copyright (C) 2026 Vicy-DE <maier_victor@web.de>
++ */
++
++#ifndef __CTNAND_STAGE_H
++#define __CTNAND_STAGE_H
++
++enum ctnand_stage {
++	CTNAND_STAGE_BOARD_INIT_F	= 1,	/* U-Boot proper entered */
++	CTNAND_STAGE_BOARD_INIT_R	= 2,	/* relocated, board_init_r */
++	CTNAND_STAGE_NAND_INIT		= 3,	/* before nand_init() */
++	CTNAND_STAGE_NAND_DONE		= 4,	/* after nand_init() */
++	CTNAND_STAGE_MAIN_LOOP		= 5,	/* main_loop() entered */
++	CTNAND_STAGE_PREBOOT		= 6,	/* before the preboot command */
++	CTNAND_STAGE_PREBOOT_DONE	= 7,	/* after it */
++	CTNAND_STAGE_BOOTCOUNT_DONE	= 8,	/* boot counter done, autoboot delay */
++	CTNAND_STAGE_AUTOBOOT		= 9,	/* running bootcmd/altbootcmd */
++	CTNAND_STAGE_RR_OTP		= 10,	/* P6: OTP read starts */
++	CTNAND_STAGE_RR_OTP_DONE	= 11,	/* P6: OTP read and level 0 done */
++	CTNAND_STAGE_NAND_IDENT_DONE	= 12,	/* nand_scan_ident() returned */
++	CTNAND_STAGE_BOOTCOUNT_LOAD	= 13,	/* P9: AXP209 probe and read (twice) */
++	CTNAND_STAGE_BOOTCOUNT_STORE	= 14,	/* P9: AXP209 write */
++	CTNAND_STAGE_FEL_SCRIPT		= 15,	/* sourcing the FEL script */
++};
++
++#if CONFIG_IS_ENABLED(CTNAND_STAGE_LEDS)
++void ctnand_stage(unsigned int stage);
++void __noreturn ctnand_stage_hang(void);
++#else
++static inline void ctnand_stage(unsigned int stage) {}
++static inline void ctnand_stage_hang(void) {}
++#endif
++
++#endif /* __CTNAND_STAGE_H */
+diff --git a/lib/hang.c b/lib/hang.c
+index 2735774f9a4061c8252cc735ce66558c3ac5f4bc..f98bb001cb045d67fac58a302df706e81ee0fe91 100644
+--- a/lib/hang.c
++++ b/lib/hang.c
+@@ -9,6 +9,7 @@
+ 
+ #include <common.h>
+ #include <bootstage.h>
++#include <ctnand_stage.h>
+ #include <hang.h>
+ #include <os.h>
+ 
+@@ -28,6 +29,7 @@ void hang(void)
+ 	puts("### ERROR ### Please RESET the board ###\n");
+ #endif
+ 	bootstage_error(BOOTSTAGE_ID_NEED_RESET);
++	ctnand_stage_hang();
+ 	if (IS_ENABLED(CONFIG_SANDBOX))
+ 		os_exit(1);
+ 	for (;;)
+diff --git a/lib/panic.c b/lib/panic.c
+index 58382ac4f4cc782c4d53e9d3ea8f9b6b57294309..0bbc40869faa83ef987166802f42aa24ccbdd406 100644
+--- a/lib/panic.c
++++ b/lib/panic.c
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <common.h>
++#include <ctnand_stage.h>
+ #include <hang.h>
+ #if !defined(CONFIG_PANIC_HANG)
+ #include <command.h>
+@@ -21,6 +22,7 @@ static void panic_finish(void) __attribute__ ((noreturn));
+ static void panic_finish(void)
+ {
+ 	putc('\n');
++	ctnand_stage_hang();
+ #if defined(CONFIG_PANIC_HANG)
+ 	hang();
+ #else
