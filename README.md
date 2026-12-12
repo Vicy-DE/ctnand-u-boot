@@ -8,6 +8,8 @@ NAND (SK Hynix H27UCG8T2ATR).
   data CRC of each.
 - U-Boot attaches UBI **read-only**, mounts the root UBIFS and boots Debian's
   own `/boot/extlinux/extlinux.conf`: unmodified Debian kernel, initrd and DTB.
+  The UBI has the 16384-byte minimum I/O unit (two NAND pages) that Linux
+  writes through mlcguard, and U-Boot uses the same (P15).
 - If the filesystem cannot be used, U-Boot boots one of two raw,
   hash-checked FIT slots, the newer one first (by the generation that the
   Linux tool writes into each FIT), and after that removable media or the
@@ -33,7 +35,7 @@ can show is listed under [Hardware-only](#hardware-only); the plan for it is
 ```
 make fetch     # pinned inputs into dl/ (about 75 MB, sha256-checked)
 make build     # the four board variants into out/<variant>/ (about 1 min)
-make test      # all variants + every off-hardware test (about 4 min)
+make test      # all variants + every off-hardware test (about 14 min)
 ```
 
 `make equivalence` runs only the two comparisons with the proven boot chain,
@@ -85,10 +87,15 @@ Base series (`patches/series`), in every variant:
 | P11 | `0009-fs-ubifs-put-the-inodes-that-the-U-Boot-wrappers-get` | inode leaks on lookup and mount | backport, v2024.10 | sandbox |
 | P12 | `0010-boot-pxe-honour-the-prompt-keyword` | extlinux `prompt 0` was ignored | backport, v2023.04 | sandbox (`serial-noise`) |
 | P13 | `0011-tools-sunxi-spl-image-builder-make-the-boot0-filler-` | host tool: deterministic filler with `SOURCE_DATE_EPOCH` | new | reproducibility test |
+| P15 | `0012-mtd-ubi-allow-a-minimum-I-O-unit-of-several-flash-pa` | `CONFIG_MTD_UBI_MIN_IO_PAGES`: UBI's minimum I/O unit in flash pages (default 1, as before; 2 here, see [Flash layout](#flash-layout-ctnand-mlc-1)); above 1 the attach is always read-only | new | sandbox (all scenarios with 2 and with 1 page; a UBI of the other unit refused; a writable partition attached read-only), linux-ubifs (UBI written by Linux through mlcguard with `unit_pages=2` and `=1`); an earlier version of it on the board (BENCH-TEST.md) |
+| P16 | `0013-ubi-only-read-the-VID-header-itself-not-its-whole-I-` | a VID header read takes the 64 bytes of the header, not its whole 16384-byte unit: one page read per mapped PEB at attach instead of two (a sub-page read on the board) | backport, Linux v4.8 | sandbox (page reads of the attach, both units) |
 
 The table is in series order. P14 stands before P2 because P2's fallback
 needs a reader that still works after a read error in the first copy; as a
-fix of existing code it is also the patch to send upstream first.
+fix of existing code it is also the patch to send upstream first. P15 is
+needed because Linux writes the UBI through mlcguard with 2-page write
+units (see [Flash layout](#flash-layout-ctnand-mlc-1)); P16 keeps the cost
+of that unit out of the attach.
 
 Applied after the base series, depending on the variant:
 
@@ -106,7 +113,7 @@ mode) was dropped by the design. An older boot chain for this board patched
 `check-static.py` verifies that no patch touches the function.
 
 The backports name their upstream commits. `tests/check-patches.sh` runs
-U-Boot's `checkpatch.pl` (strict, U-Boot rules) on all 20 patches: no errors,
+U-Boot's `checkpatch.pl` (strict, U-Boot rules) on all 25 patches: no errors,
 no checks, and six warnings that the script lists with their reasons. The
 patches carry no `Signed-off-by`; add yours before sending one upstream.
 
@@ -118,7 +125,7 @@ patches carry no `Signed-off-by`; add yours before sending one upstream.
 when it could not boot.
 
 1. **`ctnand_fs`**: a FEL script if one was supplied, then `ubi part rootfs`
-   (read-only attach), `ubifsmount ubi0:rootfs` and
+   (read-only attach, 16384-byte minimum I/O unit: P15), `ubifsmount ubi0:rootfs` and
    `/boot/extlinux/extlinux.conf` through `sysboot`. `sysboot` tries every
    other label when the default label fails.
 2. **`ctnand_slots`**: `bootargs` is cleared (the FIT's DTB has them).
@@ -146,8 +153,9 @@ bad header or a bad data CRC, copy B in block 6.
 | `extlinux.conf` missing | newer slot | `extlinux-missing` |
 | UBIFS superblock, master nodes or index root unreadable | newer slot | `ubifs-*-unreadable` |
 | UBI volume table unreadable, or rootfs erased | newer slot | `ubi-vtbl-unreadable`, `rootfs-erased` |
-| power cut on an upper page: the paired lower page is damaged, its good copy is only in mlcguard's pool | newer slot | linux-ubifs `cut-u*` |
-| power cut on a lower page, or reset without unmount | `l0` (journal replayed in RAM) | linux-ubifs `cut-l*`, `upgrade-unclean` |
+| UBI with another minimum I/O unit than `CONFIG_MTD_UBI_MIN_IO_PAGES` (the U-Boot without P15 on mlcguard's UBI, as on the board: "bad VID header offset 16384, expected 8192") | attach fails at the first PEB, newer slot | `ubi-min-io-mismatch` (both units), linux-ubifs `io*-clean-on-*` |
+| power cut on an upper page: the paired lower page is damaged, its good copy is only in mlcguard's pool | newer slot | linux-ubifs `io*-cut-u*` |
+| power cut on a lower page, or reset without unmount | `l0` (journal replayed in RAM) | linux-ubifs `io*-cut-l*`, `io*-upgrade-unclean` |
 | generation of A higher, of B higher, equal; 0xFFFE against 0xFFFF | A; B; A; B | `slots-a-newer`, `slots-b-newer`, `slots-gen-equal`, `slots-gen-max` |
 | newer slot: hash mismatch | the other slot, from RAM | `slot-a-hash-mismatch`, `slots-newest-hash-mismatch` |
 | newer slot: header page or another page uncorrectable, or erased | its generation is 0: the other slot, the unreadable one is not booted | `slot-a-unreadable`, `slot-a-erased`, `slots-newest-header-unreadable`, `slots-newest-page-unreadable` |
@@ -179,19 +187,24 @@ count again; a FEL script runs first below and above the limit.
 ### Cost of each path
 
 The emulator counts NAND page reads, and `tests/sandbox/run.py` prints them
-per scenario. With 40 of 3904 blocks in use: UBI attach about 3 900 (two
-headers per block, so it grows to about 7 800 on a full partition), UBIFS
-mount about 1 000, a 20 MiB initrd about 4 000.
+per scenario. With 40 of 3904 blocks in use: UBI attach about 3 950 (the
+EC header of every block and the VID header of every used block, one page
+each, so it grows to about 7 800 on a full partition), UBIFS mount about
+1 000, a 20 MiB initrd about 4 000. The 2-page minimum I/O unit changes
+none of this: 3 951 pages to attach and 1 015 to mount, against 3 949 and
+1 023 with a 1-page UBI (`sandbox-io1`); without P16 the attach would
+read a second page for every VID header (3 991 here).
 
 | Path | Page reads | UBI attaches |
 |---|---|---|
-| normal boot (`l0`) | 10 130 | 1 |
-| default kernel unreadable, `l1` boots | 17 288 | 1 |
-| filesystem unusable, a slot boots | 7 450 – 10 550 | 1 |
-| the newer slot bad, the other one boots (no filesystem) | 5 680 – 7 450 | 1 |
+| normal boot (`l0`) | 10 128 | 1 |
+| default kernel unreadable, `l1` boots | 17 289 | 1 |
+| filesystem unusable, a slot boots | 7 450 – 10 523 | 1 |
+| UBI of another minimum I/O unit, a slot boots | 3 548 | 1 |
+| the newer slot bad, the other one boots (no filesystem) | 5 679 – 7 450 | 1 |
 | the slot step alone, both slots read, one boots | 3 544 | 0 |
 | `altbootcmd`, a slot boots | 3 547 | 0 |
-| `altbootcmd`, no slot, no `extlinux-prev.conf`, `l0` boots | 10 133 | 1 |
+| `altbootcmd`, no slot, no `extlinux-prev.conf`, `l0` boots | 10 131 | 1 |
 
 The slot step reads both FITs before it boots either (the generation is
 only defined for a FIT that was read completely, see the contract): two
@@ -308,6 +321,21 @@ In Linux, blocks 60–4091 are one partition, `rootfs-raw`, and the
 188–4091 as `rootfs`. U-Boot has no mlcguard and attaches UBI on those blocks
 directly. The `ro` flag is what makes the attach read-only.
 
+The chip pairs its pages as couples (2j, 2j+1), the two halves of a word
+line, and the first page of an upper couple cannot be read reliably until
+the second one is programmed (design 02b, §2.4, measured 2026-12-12). So
+mlcguard has write units (`unit_pages`, 2 in `layout.json`): its `rootfs`
+has 16384-byte pages, each a couple programmed as a whole, mapped one to
+one onto the blocks above. UBI on it has a 16384-byte minimum I/O unit: EC
+header at 0, VID header at 16384, data from 32768, LEB 2 064 384 bytes,
+and the UBIFS records the same unit. U-Boot reads the same bytes through
+8192-byte pages and needs the same unit: `CONFIG_MTD_UBI_MIN_IO_PAGES=2`
+(P15). `check-static.py` requires it to equal `unit_pages` of
+`layout.json`. Without it the attach fails at the first block ("bad VID
+header offset 16384, expected 8192", seen on the board) and the board boots
+the newer slot. With it, the attach is read-only even on a writable
+partition.
+
 ## Variants and outputs
 
 | Variant | Patches | Use |
@@ -321,9 +349,10 @@ directly. The `ro` flag is what makes the attach read-only.
 | `ctnand-rr-bc-dbg-norr`, `-nobc`, `-nopreboot` | `ctnand-rr-bc-dbg` with one change: P6 read-retry set-up off; boot counter off; no preboot (`usb start`) | DEBUG: isolation builds for the same bench ([LED-CODES.md](LED-CODES.md)) |
 | `sandbox` | base + T1 | host build for `tests/` |
 | `sandbox-rr-bc` | base + P6 + P9 + T1 + T2 | host build for `tests/`: the shipped combination, with the board's autoboot |
+| `sandbox-io1` | base + T1 | host build for `tests/`: `sandbox` with a 1-page UBI minimum I/O unit (`configs/sandbox-io1.config`), the format of a UBI without mlcguard's write units |
 | `pristine` | none | warning baseline for `tests/` |
 
-`./build.sh` builds the first five, `./build.sh --all` all twelve,
+`./build.sh` builds the first five, `./build.sh --all` all fourteen,
 `./build.sh --list` shows them. Without P6, `ctnand-rr`, `ctnand-rr-bc` and
 `sandbox-rr-bc` are skipped.
 
@@ -342,12 +371,15 @@ Sizes with gcc 15.2:
 | | Size | Limit | Free |
 |---|---|---|---|
 | SPL `u-boot-spl.bin` (`ctnand-rr-bc` and `ctnand-bc`: 22 984 B, 1 496 B free; `ctnand-t3`: 22 888 B) | 22 976 B | 24 480 B (`SPL_MAX_SIZE`) | 1 504 B |
-| `u-boot.img`, `ctnand` | 800 740 B | 2 088 960 B (one block minus one page) | 61 % |
-| `u-boot.img`, `ctnand-rr` | 803 772 B | | |
-| `u-boot.img`, `ctnand-rr-bc`, `ctnand-bc` | 804 948 B | | 61 % |
+| `u-boot.img`, `ctnand` | 800 684 B | 2 088 960 B (one block minus one page) | 61 % |
+| `u-boot.img`, `ctnand-rr` | 803 700 B | | |
+| `u-boot.img`, `ctnand-rr-bc`, `ctnand-bc` | 804 876 B | | 61 % |
 
 `build.sh` and `tests/check-static.py` fail when a limit is exceeded. P2 and
-P14 are the only patches in the SPL and cost 112 B and 72 B.
+P14 are the only patches in the SPL and cost 112 B and 72 B. P15 and P16
+change U-Boot proper by -56 to -72 B and leave the SPL as it was: built with the build ID of
+the release before them, the SPL images and the default environment of
+every board variant are identical byte for byte.
 
 The SPL's size has a second limit, which no build step checks. Until DRAM
 is up, its stack lies in the SRAM directly above its image, and a longer
@@ -369,7 +401,8 @@ both to be identical.
 Merge order: `Cubietruck_defconfig`, `ctnand.config`, the layout fragment,
 the variant's fragment. `build.sh` then requires every fragment line to be in
 the final `.config`, which catches a missing patch: Kconfig drops unknown
-symbols silently.
+symbols silently. A line that a later fragment overrides is exempt
+(`sandbox-io1.config` sets the UBI unit back to one page).
 
 - NAND: `NAND_SUNXI`, 8 KiB pages, 640 B OOB, 2 MiB blocks; SPL boot0
   format BCH 64/1024; U-Boot copies at 0x800000 and 0xC00000.
@@ -382,6 +415,7 @@ symbols silently.
 - Boot: `BOOTCOMMAND="run ctnand_bootcmd"`, `ENV_SOURCE_FILE="ctnand"`,
   `CMD_UBI`, `CMD_UBIFS`, `ZSTD`, `OF_LIBFDT_OVERLAY`, `FIT`,
   `SYS_BOOTM_LEN` 64 MiB, `PXE_STRICT_FDT`.
+- UBI: `MTD_UBI_MIN_IO_PAGES=2` (P15), mlcguard's `unit_pages`.
 - Headless: `AUTOBOOT_KEYED` with the stop string `ctnand` and
   `BOOTDELAY=1`, so a stray byte on the UART does not stop the boot; Ctrl-C
   is ignored while `bootcmd` runs; `BOOT_RETRY_TIME=120` with
@@ -394,6 +428,10 @@ symbols silently.
 - Partitions are `ro`: no MTD-level write or erase. UBI attaches in
   `ro_mode`: pending erases, scrubbing and wear-levelling stay in RAM, and
   its write functions return `-EROFS`.
+- P15: with a minimum I/O unit above one page, UBI attaches in `ro_mode`
+  also when the partition is writable ("min. I/O unit of 2 flash pages,
+  attach in read-only mode"; sandbox `ubi-writable-partition`: `ubi write`
+  and `ubi remove` fail in UBI, no program or erase reaches the NAND).
 - Bad-block table (P4): never created, mirrored, refreshed or updated.
   Without a table (a board still in the vendor format) the RAM table starts
   empty and the OOB markers are not scanned.
@@ -439,22 +477,24 @@ the build directory in the debug information, and `pristine` has no P13.
 ## Tests
 
 `tests/run-all.sh` builds all variants and runs everything below. It takes
-about 4 minutes on a 16-thread machine. A fresh clone gives the same result
+about 14 minutes on a 16-thread machine (830 s at the commit that added
+P15 and P16, half of it the build). A fresh clone gives the same result
 after `make fetch`.
 
 | Test | What | Result |
 |---|---|---|
-| build | eight variants; every fragment line in `.config`; size limits | PASS |
+| build | all fourteen variants; every fragment line in `.config`; size limits | PASS |
 | `check-reproducible.sh` | second build of `ctnand` and of `ctnand-rr-bc` in another directory | PASS, 8 outputs and MANIFEST identical, each |
-| `check-patches.sh` | U-Boot's `checkpatch.pl` on every patch | PASS, 21 patches |
-| `check-static.py` | partitions against `layout.json`, all `ro`, bad-block table blocks uncovered; config assertions; boot order and fallbacks of the default environment, the slot order of the FIT slot contract, every command of the ctnand scripts read-only and built in, no write command in it; the default environment against that of d580237 (`tests/env-baseline/`), every difference explained; U-Boot's DTB; image headers, CRCs and sizes; the SPL's SRAM stack margin (at least 512 B); every patch in a series, authorship, SPDX tags; `MANIFEST` hashes; license | PASS, 614 checks |
-| `check-warnings.py` | every compiler warning also occurs in the unpatched tree with the same config; none in files the patches touch in the sandbox build | PASS, 0 new |
-| `tests/sandbox/` | the U-Boot sandbox with the base series, running the unchanged default environment of the ARM build on an emulated NAND with the chip's ID and geometry (8 GiB sparse image). UBIFS from Debian's `mkfs.ubifs` 2.3.0 with zstd; a real Debian armmp zImage, the Cubietruck DTB and the ctnand overlay; FIT slots in the format of ctnand-bootchain made with the tree's `mkimage` (and with the tool's `fit.py` when `BOOTCHAIN` is set: same bytes, same generation) | PASS, 47 of 47 scenarios (45 without the tool's QEMU FITs, 2 skipped) |
-| `tests/sandbox/run.py --variant rr-bc` | the same scenarios on `sandbox-rr-bc` (P6 and P9 compiled in) with the environment of the shipped `ctnand-rr-bc` | PASS, 47 of 47 |
-| `tests/sandbox/bootcount.py` | P9 with P6 present: real autoboots of `sandbox-rr-bc` (preboot imports the `ctnand-rr-bc` environment), several per sequence on one emulated AXP209: crash loop to the newer slot, counter reset, lost magic, broken newer slot, no slot, FEL script below and above the limit; P6 detects the chip and stays off on the emulator (no `cmd_ctrl`) | PASS, 6 of 6 sequences |
-| `tests/linux-ubifs/` | QEMU: Debian's 6.12 kernel writes the root UBIFS through mlcguard on a simulated MLC NAND (3904 blocks): clean install, upgrade followed by a reset, and power cuts at 5 upper-page and 5 lower-page positions of the upgrade (the last upper-page position lies after its end). Each flash image is then booted by this U-Boot | PASS, 12 of 12 |
+| `check-patches.sh` | U-Boot's `checkpatch.pl` on every patch | PASS, 25 patches |
+| `check-static.py` | partitions against `layout.json`, all `ro`, bad-block table blocks uncovered; UBI's minimum I/O unit = mlcguard's `unit_pages`; config assertions; boot order and fallbacks of the default environment, the slot order of the FIT slot contract, every command of the ctnand scripts read-only and built in, no write command in it; the default environment against that of d580237 (`tests/env-baseline/`), every difference explained; U-Boot's DTB; image headers, CRCs and sizes; the SPL's SRAM stack margin (at least 512 B); every patch in a series, authorship, SPDX tags; `MANIFEST` hashes; license | PASS, 1 195 checks |
+| `check-warnings.py` | every compiler warning also occurs in the unpatched tree with the same config; none in files the patches touch in the sandbox builds | PASS, 0 new |
+| `tests/sandbox/` | the U-Boot sandbox with the base series, running the unchanged default environment of the ARM build on an emulated NAND with the chip's ID and geometry (8192-byte pages, 640-byte OOB, 8 GiB sparse image). UBI and UBIFS from Debian's `ubinize` and `mkfs.ubifs` 2.3.0 with zstd and the board's 16384-byte minimum I/O unit (P15; the normal boot checks the unit U-Boot reports); a UBI of the other unit is refused at the first PEB; a writable `rootfs` partition is attached read-only all the same; a real Debian armmp zImage, the Cubietruck DTB and the ctnand overlay; FIT slots in the format of ctnand-bootchain made with the tree's `mkimage` (and with the tool's `fit.py` when `BOOTCHAIN` is set: same bytes, same generation) | PASS, 49 of 49 scenarios (47 without the tool's QEMU FITs, 2 skipped) |
+| `tests/sandbox/run.py --variant rr-bc` | the same scenarios on `sandbox-rr-bc` (P6 and P9 compiled in) with the environment of the shipped `ctnand-rr-bc` | PASS, 49 of 49 |
+| `tests/sandbox/run.py --variant io1` | the same scenarios with a 1-page unit on both sides: `sandbox-io1` on the images of `mkimages.py --min-io-pages 1` (`ubi-min-io-mismatch` then holds a 2-page UBI: the board's failure without P15); the writable-partition scenario does not apply | PASS, 48 of 48, 1 skipped; the same page reads as before P15 (normal boot 10 130) |
+| `tests/sandbox/bootcount.py` | P9 with P6 present: real autoboots of `sandbox-rr-bc` (preboot imports the `ctnand-rr-bc` environment), several per sequence on one emulated AXP209: crash loop to the newer slot, counter reset, lost magic, broken newer slot, no slot, FEL script below and above the limit; P6 detects the chip and stays off on the emulator (no `cmd_ctrl`) | PASS, 8 of 8 sequences |
+| `tests/linux-ubifs/` | QEMU: Debian's 6.12 kernel writes the root UBIFS through mlcguard on a simulated MLC NAND with the chip's geometry (8192-byte pages, 640-byte OOB, 3904 blocks), once with `unit_pages=2` (the board: 16384-byte unit, checked in the EC header Linux wrote) and once with `unit_pages=1`: clean install, upgrade followed by a reset, and power cuts at 5 upper-page and 5 lower-page positions of the upgrade. Each flash image is then booted by this U-Boot, the 2-page ones on `sandbox`, the 1-page ones on `sandbox-io1`: `l0` through `extlinux.conf` (clean), the new kernel after the journal replay in RAM (upgrade), a consistent kernel after every cut; each attach reports the unit of its image. Across, each clean image on the other build: refused at PEB 0, slot A | PASS, 26 of 26 |
 | `tests/equivalence/format/` | the drivers' own code (SPL reader with P14, U-Boot, Linux 6.12, the BSP driver, the image builder) on one register-level model of the NAND controller: can the boot ROM, the SPL, U-Boot and Linux read what the new stack writes; ECC limits; the SPL's fallback to copy B | PASS: 28 rows, 0 FAIL (3 differ from the BSP format without effect) |
-| `tests/equivalence/hwinit/` | configuration, device tree and machine code of the SPL and U-Boot against the U-Boot that boots the boards today, function by function; R2: the shipped `ctnand-rr-bc` against `ctnand-rr` | PASS: no unexpected difference; DRAM, clock, PMIC, UART and pinmux code identical; R2: P9 adds only the boot counter, its PMIC bus helpers in U-Boot proper and a dead read of `gd->flags` in the SPL |
+| `tests/equivalence/hwinit/` | configuration, device tree and machine code of the SPL and U-Boot against the U-Boot that boots the boards today, function by function; R2: the shipped `ctnand-rr-bc` against `ctnand-rr` | PASS: no unexpected difference; DRAM, clock, PMIC, UART and pinmux code identical; R2: P9 adds only the boot counter, its PMIC bus helpers in U-Boot proper and a dead read of `gd->flags` in the SPL; P15 and P16: one option more (`MTD_UBI_MIN_IO_PAGES=2`) and UBI code in U-Boot proper, nothing in the SPL |
 
 The emulator sits below the unmodified raw NAND core, so `nand_base`,
 `nand_bbt` with P4, the `nand` command, mtdparts, UBI and UBIFS run as on the
@@ -467,9 +507,13 @@ and that they are intact and belong together.
 `initrd.img` with Debian's kernel modules plus `simmlc.ko` and `mlcguard.ko`.
 `make rig` builds it from the public
 [ctnand-qemu-rig](https://github.com/Vicy-DE/ctnand-qemu-rig) at a pinned
-commit into `dl/ctnand-qemu-rig` (about 20 MB of further downloads; the
-build itself takes under a minute); the modules are only ever loaded inside
-QEMU. Without a rig (or
+commit into `dl/ctnand-qemu-rig`, with mlcguard at the pinned commit
+7e6d7d4 (write units; the rig itself pins an older one) (about 20 MB of
+further downloads; the build itself takes under a minute); the modules are
+only ever loaded inside QEMU. A rig with an mlcguard without `unit_pages`
+fails the test with a hint to rebuild it. simmlc models the pairing per
+page, not the chip's couples, so a cut damages other pages than on the
+chip; U-Boot's side does not depend on which ones. Without a rig (or
 `QEMU_RIG` pointing to one) this one test is **skipped** and reported as
 skipped; everything else runs from a fresh clone.
 
@@ -586,6 +630,20 @@ This U-Boot relies on the following, which the installed system must provide.
     prints a 4-byte value as a string when its bytes look like one, which
     is why the contract caps the generation at 65535 and U-Boot compares
     the bounds as fixed-width strings (`itest.s`).
+13. **UBI's minimum I/O unit follows mlcguard's write unit (P15).** Once
+    mlcguard programmed the chip's page couples as one 16384-byte page, the
+    UBI on it had a 16384-byte unit, and U-Boot, which reads the raw
+    blocks with 8192-byte pages, refused it at the first block ("bad VID
+    header offset 16384, expected 8192", on the board): every boot would
+    have gone to the slots. The unit is a format-time constant of the UBI,
+    so U-Boot's must be built in, and `check-static.py` ties it to
+    `unit_pages` of `layout.json`. The UBIFS superblock records the unit
+    too, so offsets alone (`ubi part rootfs <offset>`) cannot do it.
+14. **U-Boot read the whole VID header unit (P16).** 2023.01 (and
+    2025.04) still read `vid_hdr_alsize` bytes for every VID header, which
+    Linux stopped doing in v4.8. With a 2-page unit that is a second page
+    per used block, up to 3 900 more page reads per boot on a full
+    partition.
 
 ## Changing a patch
 

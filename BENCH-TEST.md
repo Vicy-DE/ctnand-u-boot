@@ -72,7 +72,7 @@ successful read means the content changed.
 | T2 | boot0 page format of the image builder vs what the BROM reads today | `KEEP_BUILD=1 ./build.sh ctnand`; build the reference with `build/ctnand/tools/sunxi-spl-image-builder -c 64/1024 -p 8192 -o 640 -u 1024 -e 0x200000 -s -b <SPL that is on flash> ref.bin` (if the SPL on the flash was written with 40/1024, use that; T2 settles which); `sunxi-fel write 0x51000000 ref.bin`; in U-Boot `nand read.raw 0x50000000 0 24`; per page `cmp.b` the first 1140 bytes (1024 data + 4 + 112 ECC) of `0x50000000 + n*0x2280` and `0x51000000 + n*0x2280` | only isolated bit flips differ. The rest of each page is random filler and is not compared. |
 | T3 | SPL NAND path of this build, incl. P2 (needs P5) | `sunxi-fel spl $OUT/ctnand-t3/sunxi-spl.bin` (sunxi-fel times out, as the SPL does not return to FEL) | "Trying to boot from NAND", no "SPL: U-Boot copy at 0x800000 bad", the U-Boot in block 4 starts (its own banner). Note: on a board with another layout block 6 may hold something else than a U-Boot copy B; if block 4 were bad, the SPL would try that block. |
 | T4 | Where the 2024/2025 FEL crash happens | as in the design, §3.1 (separate 2025.x builds, not made by `build.sh`) | stage identified |
-| T5 | Read timing | `nand read 0x50000000 0x17800000 0x1000000` and `0x2800000` (16 and 40 MiB), timed from the timestamped serial log; then a loop of 64-byte reads over pages 0 and 1 of blocks 188–4091 (`setenv i 0xbc; while itest ${i} -le 0xffb; do setexpr o ${i} * 0x200000; nand read 0x50000000 ${o} 0x40; setexpr o ${o} + 0x2000; nand read 0x50000000 ${o} 0x40; setexpr i ${i} + 1; done`). The serial output dominates; time 256 iterations and extrapolate, or redirect stdout if `nulldev` exists | numbers recorded. For scale, the emulator counts 3 952 page reads to attach the 3904-PEB partition with 40 PEBs in use (up to ~7 800 when every PEB is mapped), ~1 000 to mount, ~4 000 for a 20 MiB initrd. |
+| T5 | Read timing | `nand read 0x50000000 0x17800000 0x1000000` and `0x2800000` (16 and 40 MiB), timed from the timestamped serial log; then a loop of 64-byte reads over pages 0 and 2 of blocks 188–4091, where UBI's EC and VID headers are (`setenv i 0xbc; while itest ${i} -le 0xffb; do setexpr o ${i} * 0x200000; nand read 0x50000000 ${o} 0x40; setexpr o ${o} + 0x4000; nand read 0x50000000 ${o} 0x40; setexpr i ${i} + 1; done`). The serial output dominates; time 256 iterations and extrapolate, or redirect stdout if `nulldev` exists | numbers recorded. For scale, the emulator counts 3 951 page reads to attach the 3904-PEB partition with 40 PEBs in use (up to ~7 800 when every PEB is mapped; with P16 one page per VID header, also with the 2-page unit), ~1 000 to mount, ~4 000 for a 20 MiB initrd. |
 | T6 | FIT slot path from RAM | `tests/bench/make-fit.sh <Debian vmlinuz> <Debian initrd> <Debian sun7i-a20-cubietruck.dtb> dl/ctnand-dt/ctnand.dtbo "root=... panic=10 ctnand.src=slot-a" slot.itb out/sandbox/mkimage`; `sunxi-fel write 0x50000000 slot.itb`; in U-Boot `setenv bootargs; bootm 0x50000000`; then a copy of `slot.itb` with one byte flipped in the initrd data | good FIT: hashes "sha256+ OK", kernel starts with the FIT's bootargs. Bad FIT: hash error, bootm returns to the prompt. Off-hardware: sandbox `slot-a-hash-mismatch`. |
 | T7 | AXP209 data buffer for the boot counter (P9) | `i2c dev 0; i2c probe` (0x34); `i2c mw 0x34 0x04 0x5a; i2c md 0x34 0x04 2`; `reset` and read the register again (from Linux `i2cget -f -y 0 0x34 0x04`, or from a FEL-started U-Boot); power-cycle without battery, read; with battery, read | value survives the reset (needed by P9); power-cycle behaviour recorded. Also check that Linux's axp20x driver does not write 0x04/0x05. |
 | T7b | Read-retry OTP table (P6) | FEL-start `$OUT/ctnand-rr/u-boot-sunxi-with-spl.bin`; compare the table P6 prints at probe (see `BENCH-TEST.md` of [ctnand-readretry](https://github.com/Vicy-DE/ctnand-readretry)) with the one the BSP driver logs on the same board | identical values; chip back at level 0 (P6's own checks) |
@@ -87,7 +87,7 @@ successful read means the content changed.
 
 | ID | Test | Pass | Off-hardware counterpart |
 |---|---|---|---|
-| T8 | FEL-start `ctnand`: `ubi part rootfs`, `ubifsmount ubi0:rootfs`, `ubifsls /boot`, `load ubi 0 0x50000000 /boot/initrd.img-<ver>`, `crc32` compared with Linux's; time attach, mount and load; then `boot` | "attach in read-only mode", min. I/O 8192, VID header 8192, data offset 16384, LEB 2 080 768; CRC equal; Debian boots from `l0`; times recorded | sandbox `normal`, `zstd-file-read`; linux-ubifs `clean` |
+| T8 | FEL-start `ctnand`: `ubi part rootfs`, `ubifsmount ubi0:rootfs`, `ubifsls /boot`, `load ubi 0 0x50000000 /boot/initrd.img-<ver>`, `crc32` compared with Linux's; time attach, mount and load; then `boot` | "attach in read-only mode", min. I/O 16384, VID header 16384, data offset 32768, LEB 2 064 384 (P15, mlcguard `unit_pages=2`); CRC equal; Debian boots from `l0`; times recorded | sandbox `normal`, `zstd-file-read`; linux-ubifs `io2-clean` |
 | T9 | `ctnand-bootchain install`: U-Boot copies first (`u-boot.img` to blocks 4 and 6), each checked from a FEL-started U-Boot (`nand read` + `crc32`); SPL (`sunxi-spl-with-ecc.bin`) to block 3 only, raw read-back; T3 again; then blocks 2, 1, 0 | all read-backs clean; first cold boot from NAND reaches Debian | none (SPL and BROM are hardware-only) |
 | T10 | Fault injection, one at a time: erase block 4 → SPL uses block 6; truncated image in block 4 → CRC fallback ("U-Boot copy at 0x800000 bad"); one page of block 4 rewritten raw with more than 40 flipped bits in one 1 KiB ECC step (`nand read.raw`, flip, `nand erase` + `nand write.raw` of the block from a FEL-started U-Boot) → SPL uses block 6, with no hang (P14); truncate `vmlinuz` of `l0` → `l1` boots; delete `extlinux.conf` → the slot with the higher generation ("FIT slot order" names it); corrupt that slot → the other one; `ctnand-bootchain slot-sync` after a kernel change, then delete `extlinux.conf` again → the slot just written (its generation is now the higher one); erase SPL block 0 → BROM uses block 1; both slots erased and no label → rescue media, then reset after 120 s | each fallback seen on serial, board boots | sandbox: all of the U-Boot-side rows (README "Boot flow" table); the SPL rows on a controller model only (equivalence/format `E4`, `R2`), the BROM row is hardware-only |
 | T11 | Power cuts during root writes (100, random) | board reaches a running kernel every time; count of slot boots and of Linux mount failures recorded | linux-ubifs: upper-page cut → slot A (mount fails at the damaged lower page), lower-page cut and reset → `l0` with journal replay |
@@ -98,6 +98,27 @@ successful read means the content changed.
 | T16 | U-Boot write path diagnosis in one `bootenv` block (special build with that partition writable) | cause of the old `-5` known (informative) | none |
 | T17 | Read-retry: read all of `rootfs` with ECC in `ctnand` and `ctnand-rr`, count uncorrectable pages; warm reset after a retry, SPL still loads | P6 never worse; level 0 restored | none |
 | T18 | Soak: 200 cold boots, `ctnand-bootscrub` census before and after | no copy needs a rewrite; flip counts flat | none |
+
+## Bench record 2026-12-12: UBI with a 2-page minimum I/O unit (T8, attach part)
+
+Board #1 (H27UCG8T2ATR-BC), FEL boot, a FEL script that runs `ubi part
+rootfs`, `ubifsmount ubi0:rootfs`, `ubifsls /`. On the NAND: the UBI that
+Linux had written through mlcguard with `unit_pages=2` (8000 test files).
+
+- `ctnand-rr-bc` without P15 (2023.01-ctnand-eadc308e, the U-Boot of
+  u-boot-cubietruck-nand 2023.01+ctnand2-1): "MTD device 7 is
+  write-protected, attach in read-only mode", then "validate_ec_hdr: bad
+  VID header offset 16384, expected 8192", "validation failed for PEB 0",
+  attach failed within a second; `ctnand_fs` would go on to the slots.
+- `ctnand-rr-bc` with an experimental version of P15
+  (`CONFIG_MTD_UBI_MIN_IO_PAGES=2`, without the forced read-only attach and
+  without P16): read-only attach, "min./max. I/O unit sizes:
+  16384/16384, sub-page size 16384", "VID header offset: 16384 (aligned
+  16384), data offset: 32768", LEB 2 064 384, 3 901 good PEBs, 3 bad,
+  0 corrupted; `ubifsmount` OK; `ubifsls /` lists the test directories.
+
+Open: T8 with the released P15 and P16 (`ctnand-rr-bc` of
+u-boot-cubietruck-nand 2023.01+ctnand3-1), the boot of `l0` and the times.
 
 ## Bench record 2026-12-12: boot ROM and the SPL copies (T2, T15, B-SPL64, B-SPLTAIL)
 

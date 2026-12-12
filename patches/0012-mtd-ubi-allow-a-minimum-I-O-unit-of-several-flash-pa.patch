@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vicy-DE <maier_victor@web.de>
-Date: Sat, 12 Dec 2026 20:00:00 +0100
+Date: Sat, 12 Dec 2026 17:05:00 +0100
 Subject: [PATCH] mtd: ubi: allow a minimum I/O unit of several flash pages
 
 UBI takes its minimum I/O unit from the page size of the MTD device it
