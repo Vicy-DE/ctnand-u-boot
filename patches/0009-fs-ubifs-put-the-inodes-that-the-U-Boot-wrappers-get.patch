@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vicy-DE <maier_victor@web.de>
 Date: Thu, 10 Dec 2026 23:12:46 +0100
-Subject: [PATCH 09/11] fs: ubifs: put the inodes that the U-Boot wrappers get
+Subject: [PATCH 09/15] fs: ubifs: put the inodes that the U-Boot wrappers get
 
 ubifs_findfile() gets an inode for every path component and never puts
 it, and ubifs_fill_super() does the same with the root inode, so every

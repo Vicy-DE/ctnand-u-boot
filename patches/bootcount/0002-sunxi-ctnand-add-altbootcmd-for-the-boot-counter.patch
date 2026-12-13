@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vicy-DE <maier_victor@web.de>
 Date: Thu, 10 Dec 2026 22:45:25 +0100
-Subject: [PATCH 3/3] sunxi: ctnand: add altbootcmd for the boot counter
+Subject: [PATCH 2/2] sunxi: ctnand: add altbootcmd for the boot counter
 
 With CONFIG_BOOTCOUNT_LIMIT, altbootcmd runs instead of bootcmd after
 more than CONFIG_BOOTCOUNT_BOOTLIMIT starts without a completed boot.

@@ -18,9 +18,9 @@
 build 69423bad380f89a0916636e89e6dcbd2e4512d584308d922d1039d1e4331950f u-boot-2023.01.tar.bz2 https://ftp.denx.de/pub/u-boot/u-boot-2023.01.tar.bz2 https://sources.openwrt.org/u-boot-2023.01.tar.bz2
 
 # P6, Hynix read-retry, and P17, its SPL part: github.com/Vicy-DE/ctnand-readretry,
-# commit e0bb737a7dad (P6 unchanged since ea84fc16b7e2)
-build 51c3c8d68fdced7f1b9c7af10085da4ab2c513501fb56952cb272d8040e78669 ctnand-readretry/P6-hynix-h27ucg8t2atr-read-retry.patch https://raw.githubusercontent.com/Vicy-DE/ctnand-readretry/e0bb737a7dad1194a9a2d6f74aec8adc604ace5e/uboot/P6-hynix-h27ucg8t2atr-read-retry.patch
-build 472f5e1b27c298aa3503350a56949b608d26a432463a251f7af6754125bc4437 ctnand-readretry/P17-spl-hynix-h27ucg8t2atr-read-retry.patch https://raw.githubusercontent.com/Vicy-DE/ctnand-readretry/e0bb737a7dad1194a9a2d6f74aec8adc604ace5e/uboot/P17-spl-hynix-h27ucg8t2atr-read-retry.patch
+# commit e05bbd54b2ac (P6 unchanged since ea84fc16b7e2)
+build 51c3c8d68fdced7f1b9c7af10085da4ab2c513501fb56952cb272d8040e78669 ctnand-readretry/P6-hynix-h27ucg8t2atr-read-retry.patch https://raw.githubusercontent.com/Vicy-DE/ctnand-readretry/e05bbd54b2acdc78a5c38ce5022517b0440ce6a9/uboot/P6-hynix-h27ucg8t2atr-read-retry.patch
+build 9c2e4bbbd979c9c15e999b6acd803b8613d465be46ec6ba90ac588046ca5710f ctnand-readretry/P17-spl-hynix-h27ucg8t2atr-read-retry.patch https://raw.githubusercontent.com/Vicy-DE/ctnand-readretry/e05bbd54b2acdc78a5c38ce5022517b0440ce6a9/uboot/P17-spl-hynix-h27ucg8t2atr-read-retry.patch
 
 # Flash layout and DT overlay: github.com/Vicy-DE/ctnand-dt, commit 8b026151bd1c
 # (layout.json with mlcguard unit_pages; the other two files as at 8d6e0403245d)

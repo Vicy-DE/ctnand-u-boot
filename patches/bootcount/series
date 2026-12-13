@@ -1,5 +1,5 @@
 # Optional boot counter (design ID P9), variant ctnand-bc. On top of the base
-# series and P6. The fix of the pmic_bus.h header guard that came first here
-# is in the base series now (0014, with P18), which includes that header too.
-0002-bootcount-add-an-AXP209-data-buffer-backend.patch
-0003-sunxi-ctnand-add-altbootcmd-for-the-boot-counter.patch
+# series and P6. Its former first patch, the fix of the pmic_bus.h header
+# guard, is 0014 of the base series (with P18, which includes that header).
+0001-bootcount-add-an-AXP209-data-buffer-backend.patch
+0002-sunxi-ctnand-add-altbootcmd-for-the-boot-counter.patch

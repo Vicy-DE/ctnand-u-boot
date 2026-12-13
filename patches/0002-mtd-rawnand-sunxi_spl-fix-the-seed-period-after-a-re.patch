@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vicy-DE <maier_victor@web.de>
 Date: Fri, 11 Dec 2026 02:30:00 +0100
-Subject: [PATCH 02/11] mtd: rawnand: sunxi_spl: fix the seed period after a
+Subject: [PATCH 02/15] mtd: rawnand: sunxi_spl: fix the seed period after a
  read error
 
 When a page of a randomized NAND cannot be corrected, nand_read_buffer()

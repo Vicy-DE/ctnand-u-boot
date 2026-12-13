@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vicy-DE <maier_victor@web.de>
 Date: Sun, 13 Dec 2026 07:40:01 +0100
-Subject: [PATCH] sunxi: spl: do not hang when no U-Boot copy loads from NAND
+Subject: [PATCH 15/15] sunxi: spl: do not hang when no U-Boot copy loads from NAND
 
 When the SPL, booted from NAND, cannot load any U-Boot copy, it prints
 "failed to boot from all boot devices" and hangs until the board is

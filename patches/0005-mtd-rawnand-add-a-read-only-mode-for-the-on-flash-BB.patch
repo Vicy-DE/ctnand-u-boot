@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vicy-DE <maier_victor@web.de>
 Date: Thu, 10 Dec 2026 22:43:46 +0100
-Subject: [PATCH 05/11] mtd: rawnand: add a read-only mode for the on-flash BBT
+Subject: [PATCH 05/15] mtd: rawnand: add a read-only mode for the on-flash BBT
 
 With NAND_BBT_USE_FLASH U-Boot creates a bad-block table when it finds
 none, rewrites a missing or outdated mirror, refreshes a table that
