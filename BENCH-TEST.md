@@ -98,6 +98,127 @@ successful read means the content changed.
 | T16 | U-Boot write path diagnosis in one `bootenv` block (special build with that partition writable) | cause of the old `-5` known (informative) | none |
 | T17 | Read-retry: read all of `rootfs` with ECC in `ctnand` and `ctnand-rr`, count uncorrectable pages; warm reset after a retry, SPL still loads | P6 never worse; level 0 restored | none |
 | T18 | Soak: 200 cold boots, `ctnand-bootscrub` census before and after | no copy needs a rewrite; flip counts flat | none |
+| T19 | The SPL with the chip left at a read-retry level (P17), and its way out when no U-Boot copy loads (P18): procedure below | from every level at which the boot ROM loads the SPL: "SPL: NAND read-retry level 0", copy A, Linux; no copy: 3 counted resets, then FEL | tests/spl-rr (every level, the dead end, PMIC faults; the boot ROM is not modelled) |
+
+## T19: the SPL at a read-retry level (P17) and its dead end (P18)
+
+Measured before P17 on the bench board (2026-12-13, 15 warm resets, the
+level left behind read over FEL first): level 0 booted 4 of 4; level 1
+booted 1 of 2, in the other case the SPL read neither copy ("SPL: U-Boot
+copy at 0x800000 bad (-74), trying 0xc00000" ... "Please RESET the board")
+and stayed there; levels 3 and 4 booted 4 of 4; at level 2 (3 of 3) and in
+one of two cases at level 7 the boot ROM did not load the SPL and entered
+FEL. T19 shows that from the SPL on every level boots, and that the SPL no
+longer stops when no copy loads. **The boot ROM failures at levels 2 and 7
+happen before the SPL and are not fixed by this build**: there FEL is the
+expected result, as before.
+
+Preconditions (stage 2: the SPL of this build is on the NAND):
+
+- `u-boot-cubietruck-nand` built from this repository (variant
+  `ctnand-rr-bc`) written with `ctnand-bootchain install`: SPL in blocks
+  0-3, U-Boot copies in blocks 4 and 6. The SPL banner and the U-Boot
+  banner show the `version` of `out/ctnand-rr-bc/MANIFEST`.
+- The serial console logged (the bench's `uart-all.log`), the ESP32 rig
+  (reset; FEL button, rig pin 23), FEL recovery at hand
+  (`fel/fel-install.sh --uboot-only` of ctnand-debian).
+- Linux with ctnand_rr 0.2; `D=/sys/kernel/debug/ctnand_rr`.
+- The bench's tools in the handoff directory:
+  `scratch/freeze-2026-12-12/tools/fel-nandstate.py --rr` (reads the eight
+  registers through FEL after `FFh`, which does not change them, and names
+  the row of the bench board's table; never use `--unsafe-set`) and
+  `scratch/freeze-2026-12-12/tools/wdt-level.sh N` (N cycles of a read
+  storm on `mtd0`, a hardware watchdog expiry with FEL held, the level read
+  over FEL, then a plain reset).
+- Nothing writes the NAND during a cycle; `sync` before every event.
+
+**T19a, one level at a time** (deterministic). For L = 1, 2 and 7 first
+(the levels that failed), then 3, 4, 5, 6; three cycles at L = 1:
+
+```sh
+modprobe -r ctnand_rr; modprobe ctnand_rr probe_only=1
+echo L > $D/force_level
+nanddump -q -l 8192 -f /dev/null /dev/mtd1   # one read at level L: the chip uses it now
+sync
+# PC: hold FEL (rig pin 23) through the expiry, as wdt-level.sh does; then
+bash /root/ctnand-hwtest/setup.sh watchdog off
+systemd-run --quiet --unit=wdt-expire sh -c 'exec 3>/dev/watchdog0; echo 1 >&3; sleep 600'
+```
+
+The hardware watchdog expires without any software running before the
+reset (no restart handler, no emergency restore), so the chip keeps level
+L. In FEL: `python3 scratch/freeze-2026-12-12/tools/fel-nandstate.py --rr`
+must name level L (otherwise the cycle did not set up what it tests: repeat
+it). Release FEL, plain rig reset, read the console.
+
+Expected wherever the boot ROM loads the SPL:
+
+```
+U-Boot SPL 2023.01-ctnand-<id> (...)
+...
+Trying to boot from NAND
+SPL: NAND read-retry level 0
+U-Boot 2023.01-ctnand-<id> (...)
+...
+nand: H27UCG8T2ATR read-retry enabled (OTP copy 0, intact ff)
+```
+
+then Debian. None of "SPL: U-Boot copy at 0x800000 bad", "SPL: NAND reset,
+trying again", "SPL: no U-Boot loaded", "Please RESET the board". At L = 2
+and 7 the boot ROM may enter FEL instead (no SPL banner, `lsusb` 1f3a:efe8):
+record it, recover with `fel-install.sh --uboot-only` and a plain reset, as
+before. Record per cycle: L, the level read over FEL, SPL banner, the
+read-retry line of the SPL, Linux reached.
+
+**T19b, random levels** (the incident's load). ctnand_rr 0.2 no longer
+retries in the boot0 area, so the storm of `wdt-level.sh` on `mtd0` leaves
+level 0 unless the module is loaded with `boot_blocks=0`:
+`modprobe -r ctnand_rr; modprobe ctnand_rr boot_blocks=0`, then
+`scratch/freeze-2026-12-12/tools/wdt-level.sh 10`. Its log shows the level
+of each cycle and "plain rig reset: SPL banner 1 (boots)" or "SPL banner 0"
+(the boot ROM entered FEL; the script recovers it). The script counts SPL
+banners only: check in `uart-all.log` that every cycle with a banner has
+"SPL: NAND read-retry level 0" and reached Linux. Afterwards load the
+module as the product does (`modprobe -r ctnand_rr; modprobe ctnand_rr`).
+
+**Pass (T19a, T19b):** every reset that shows an SPL banner ends in Linux,
+with "SPL: NAND read-retry level 0" and no copy reported bad, at every level
+reached, at least three times at level 1. STOP if the SPL prints
+"SPL: NAND read-retry off (<errno>)", reports a copy bad, or stops; keep the
+log, recover with `fel-install.sh --uboot-only`, report.
+
+**T19c, the dead end** (destructive: both U-Boot copies are erased; the
+designated test board only). From a FEL-started `ctnand-rr-bc` U-Boot
+(stage 1 common start, autoboot stopped with `ctnand`):
+
+```
+nand erase 0x800000 0x200000
+nand erase 0xc00000 0x200000
+i2c dev 0
+i2c mw 0x34 0x04 0
+i2c md 0x34 0x04 2
+reset
+```
+
+Expected on the console: SPL banner, "SPL: NAND read-retry level 0", "SPL:
+U-Boot copy at 0x800000 bad (...), trying 0xc00000", "SPL: NAND reset,
+trying again", the read-retry line and both copies again, "SPL: no U-Boot
+loaded, reset 1 of 3"; about half a second later (the watchdog) the next
+SPL banner, "reset 2 of 3", "reset 3 of 3"; then "SPL: no U-Boot loaded,
+entering FEL" and, within seconds, `lsusb` 1f3a:efe8. One more plain reset:
+straight to "entering FEL" (no reset: the count is 3). Then
+`sunxi-fel -v uboot $OUT/ctnand-rr-bc/u-boot-sunxi-with-spl.bin`, stop
+autoboot, `i2c md 0x34 0x04 2` shows `04 bc` (three SPL resets and this FEL
+start, which P9 counts). Restore the copies (`ctnand-bootchain install` from
+Linux booted over FEL, or `nand write` of `u-boot.img` to 0x800000 and
+0xc00000 from this U-Boot and a `crc32` check of both), `i2c mw 0x34 0x04
+0`, plain reset: normal boot.
+
+Pass: exactly three resets, each counted, then FEL, and FEL works (USB);
+never "Please RESET the board". STOP if the SPL resets more than three times
+in a row, or hangs without FEL. Off-hardware counterpart: tests/spl-rr,
+"no copy loads" and the PMIC rows.
+
 
 ## Bench record 2026-12-12: UBI with a 2-page minimum I/O unit (T8, attach part)
 
