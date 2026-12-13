@@ -23,7 +23,8 @@
 #
 # usage: tests/qemu-leds/run.sh [variant]   a ctnand-rr-bc-dbg* variant, default
 #        ctnand-rr-bc-dbg; exit 0 pass, 1 fail, 77 skipped
-# Environment: TEST_WORK, QEMU_PLUGIN_H, CROSS_COMPILE, and those of build.sh.
+# Environment: OUT (compared with this build if it has the variant), TEST_WORK,
+# QEMU_PLUGIN_H, CROSS_COMPILE, and those of build.sh.
 set -uo pipefail
 UB=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$UB/tests/qemu-leds
@@ -47,9 +48,10 @@ mkdir -p "$W"
 BEACON_IP=192.0.2.1 KEEP_BUILD=1 OUT="$W/out" WORK="$W/build" "$UB/build.sh" "$V" > "$W/build.log" 2>&1 \
 	|| fail "build of $V, see $W/build.log"
 T=$W/build/$V
-if [ -f "$UB/out/$V/u-boot-sunxi-with-spl.bin" ]; then
-	cmp -s "$W/out/$V/u-boot-sunxi-with-spl.bin" "$UB/out/$V/u-boot-sunxi-with-spl.bin" \
-		|| fail "this build of $V differs from out/$V (stale out/?)"
+REF=${OUT:-$UB/out}
+if [ -f "$REF/$V/u-boot-sunxi-with-spl.bin" ]; then
+	cmp -s "$W/out/$V/u-boot-sunxi-with-spl.bin" "$REF/$V/u-boot-sunxi-with-spl.bin" \
+		|| fail "this build of $V differs from $REF/$V (stale?)"
 	echo "PASS  the tested tree builds out/$V byte for byte"
 fi
 cp "$T/.config" "$W/config.board"

@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Reproducible build of the ctnand U-Boot: pristine U-Boot 2023.01 plus the
-# patch stacks in patches/ and the read-retry patch P6.
+# patch stacks in patches/ and the read-retry patches P6 and P17.
 set -euo pipefail
 
 usage() {
 	cat <<'EOT'
-usage: ./build.sh [variant...]     build the named variants (default: the four
+usage: ./build.sh [variant...]     build the named variants (default: the five
                                    board variants)
        ./build.sh --all            board variants, debug variants, sandbox
                                    and pristine

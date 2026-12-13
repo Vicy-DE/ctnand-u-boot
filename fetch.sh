@@ -9,7 +9,7 @@ usage() {
 usage: ./fetch.sh [--check] [build|test|all]
 
   build     what build.sh needs: the U-Boot 2023.01 tarball, the read-retry
-            patch P6 and the flash layout fragment
+            patches P6 and P17 and the flash layout fragment
   test      what only tests/ needs: layout.json, the DT overlay, Debian's
             armmp kernel package, Debian's mkfs.ubifs/ubinize, and the
             Linux v6.12 and Allwinner BSP NAND driver sources that

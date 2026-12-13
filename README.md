@@ -37,8 +37,8 @@ can show is listed under [Hardware-only](#hardware-only); the plan for it is
 
 ```
 make fetch     # pinned inputs into dl/ (about 75 MB, sha256-checked)
-make build     # the four board variants into out/<variant>/ (about 1 min)
-make test      # all variants + every off-hardware test (about 14 min)
+make build     # the five board variants into out/<variant>/ (about 1 min)
+make test      # all variants + every off-hardware test (7 to 14 min)
 ```
 
 `make equivalence` runs only the two comparisons with the proven boot chain,
@@ -447,11 +447,30 @@ checks, is now the only binding limit. No SPL code path changes with it
 (hwinit M1, M2: one immediate in `board_init_f_alloc_reserve`).
 
 200 B below `SPL_MAX_SIZE` remain for `ctnand-rr-bc`. If a later change or
-compiler needs more, two config switches give it back; they are measured but
-not applied, because they change SPL code that only hardware can test:
-`CONFIG_DYNAMIC_CRC_TABLE=y` (−924 B, the CRC table moves to BSS) and
-`# CONFIG_SPL_USE_ARCH_MEMCPY is not set` (−672 B, slower copy). Another
-200 B would come from shorter SPL messages.
+compiler needs more, two config switches give it back. Both are measured
+(gcc 15.2, `ctnand-rr-bc`) and not applied: each changes SPL code on which
+the load of U-Boot depends, in a way that no test here runs as the board
+runs it, so identical behaviour can only be shown on hardware.
+
+- `CONFIG_DYNAMIC_CRC_TABLE=y`: SPL −916 B (23 364 B). The 1 KiB table
+  leaves the image; `crc32_no_comp()` grows by 84 B and builds the table in
+  BSS (DRAM) at the first CRC, the header CRC of copy A. The switch is not
+  the SPL's alone: U-Boot proper gets the same code (+112 B). The table
+  must come out the same and costs 2 048 loop steps once, but a wrong CRC
+  rejects both copies and ends in P18's resets and FEL, and `tests/spl-rr`
+  computes the CRCs with the host's zlib, not with this code.
+- `# CONFIG_SPL_USE_ARCH_MEMCPY is not set`: SPL −664 B (23 616 B); only
+  `memcpy` changes (736 B of assembler against 68 B of C), U-Boot proper
+  not at all. The SPL reads the NAND controller's RAM with it
+  (`memcpy_fromio`). The C version copies single bytes unless source and
+  destination are both word-aligned, so P17's OTP read (1 024 bytes to
+  offset 2 of its buffer) would read the controller's RAM byte by byte
+  where the assembler version reads words. Page data, which is aligned,
+  would still be copied in words. The controller model takes either;
+  that the controller does is not shown.
+
+Together 1 580 B. Another 200 B would come from shorter SPL messages, which
+T19 and the tests match.
 
 `u-boot-sunxi-with-spl.bin` is assembled by `build.sh` (SPL, 0xff up to
 `SPL_PAD_TO`, `u-boot.img`), which is what binman's node describes. When
@@ -543,9 +562,9 @@ the build directory in the debug information, and `pristine` has no P13.
 ## Tests
 
 `tests/run-all.sh` builds all variants and runs everything below. It takes
-about 6 to 14 minutes on a 16-thread machine (830 s at the commit that added
-P15 and P16, 367 s at the one that added P17 and P18, half of it the build). A fresh clone gives the same result
-after `make fetch`.
+7 to 14 minutes on a 16-thread machine, depending on its load (417 s for
+this release, nearly half of it the build). A fresh clone gives the same
+result after `make fetch`.
 
 | Test | What | Result |
 |---|---|---|
@@ -719,7 +738,6 @@ This U-Boot relies on the following, which the installed system must provide.
     Linux stopped doing in v4.8. With a 2-page unit that is a second page
     per used block, up to 3 900 more page reads per boot on a full
     partition.
-
 15. **The chip's read level survives warm resets (P17).** The H27UCG8T2ATR-BC
     keeps its read-retry registers through the watchdog, the reset pin and
     RESET; a reset while Linux read at a retry level left the chip there,
