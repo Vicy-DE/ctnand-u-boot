@@ -22,9 +22,11 @@ IGNORE=MISSING_SIGN_OFF,FILE_PATH_CHANGES,UNKNOWN_COMMIT_ID
 # Accepted warnings, per patch (extended regular expressions on "file:TYPE"):
 #   PREFER_IF      0003: the dcrc_* members of struct spl_image_info only
 #                  exist under the same #ifdef; 0006: backport, kept as
-#                  upstream wrote it
+#                  upstream wrote it; 0015: the board's spl_nand_load_failed()
+#                  may only exist with its option, because a strong
+#                  definition always replaces the weak default
 #   CMD_TEST       sandbox/0004: the "ctsim" command is itself test code
-ACCEPT='^(0003-spl-nand-[^:]*|0006-fs-ubifs-add-zstd-[^:]*):PREFER_IF$|^sandbox/0004-[^:]*:CMD_TEST$'
+ACCEPT='^(0003-spl-nand-[^:]*|0006-fs-ubifs-add-zstd-[^:]*|0015-sunxi-spl-do-not-hang-[^:]*):PREFER_IF$|^sandbox/0004-[^:]*:CMD_TEST$'
 
 [ -f "$CP/checkpatch.pl" ] || { echo "FAIL  $CP/checkpatch.pl missing (./build.sh pristine)"; exit 1; }
 command -v perl >/dev/null || { echo "FAIL  perl not found"; exit 1; }

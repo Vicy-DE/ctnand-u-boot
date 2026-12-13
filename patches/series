@@ -14,6 +14,14 @@
 # the root UBI through mlcguard with 2-page write units (16384 bytes), so
 # U-Boot must find the VID header and the data at the same offsets. P16
 # (a Linux backport) keeps the attach at one page read per VID header.
+#
+# P18 ends the SPL's dead end when no U-Boot copy loads: a NAND reset and a
+# second attempt, then watchdog resets counted in the AXP209 (the register
+# of the P9 boot counter), then the boot ROM's FEL mode. Its first patch,
+# the header guard of pmic_bus.h, came from the P9 stack: the SPL's board
+# code includes that header in every variant now. P17, the SPL part of the
+# read-retry support, comes from ctnand-readretry with P6 and is applied
+# after it.
 0001-ARM-dts-sun7i-cubietruck-enable-NAND-for-U-Boot.patch         # P1
 0002-mtd-rawnand-sunxi_spl-fix-the-seed-period-after-a-re.patch    # P14
 0003-spl-nand-check-the-data-CRC-of-each-U-Boot-copy.patch         # P2
@@ -27,3 +35,5 @@
 0011-tools-sunxi-spl-image-builder-make-the-boot0-filler-.patch    # P13
 0012-mtd-ubi-allow-a-minimum-I-O-unit-of-several-flash-pa.patch    # P15
 0013-ubi-only-read-the-VID-header-itself-not-its-whole-I-.patch    # P16
+0014-sunxi-pmic_bus-fix-the-header-guard.patch                     # P18
+0015-sunxi-spl-do-not-hang-when-no-U-Boot-copy-loads-from.patch    # P18

@@ -57,7 +57,8 @@ READ_RETRY = ("ctnand-rr", "ctnand-rr-bc")          # P6 required
 # default environment variables it changes on purpose.
 DEBUG = {
     "ctnand-rr-bc-dbg": ("ctnand-rr-bc", {}, {}),
-    "ctnand-rr-bc-dbg-norr": ("ctnand-rr-bc", {"CONFIG_NAND_HYNIX_H27UCG8T2ATR_READ_RETRY": None}, {}),
+    "ctnand-rr-bc-dbg-norr": ("ctnand-rr-bc", {"CONFIG_NAND_HYNIX_H27UCG8T2ATR_READ_RETRY": None,
+                                               "CONFIG_SPL_NAND_HYNIX_H27UCG8T2ATR_READ_RETRY": None}, {}),
     "ctnand-rr-bc-dbg-nobc": ("ctnand-rr", {}, {}),
     "ctnand-rr-bc-dbg-nopreboot": ("ctnand-rr-bc", {"CONFIG_PREBOOT": ""},
                                    {"preboot": "removed (isolation build): no 'usb start' before the autoboot"}),
@@ -245,6 +246,22 @@ def check_config(v, cfg):
         eq("CONFIG_BOOTCOUNT_LIMIT", None)
     if kind(v) in READ_RETRY:
         eq("CONFIG_NAND_HYNIX_H27UCG8T2ATR_READ_RETRY", "y", "[P6]")
+        eq("CONFIG_SPL_NAND_HYNIX_H27UCG8T2ATR_READ_RETRY", "y", "[P17: level 0 in the SPL]")
+    # P18: no dead end when the SPL loads no U-Boot copy
+    eq("CONFIG_SPL_NAND_LOAD_RETRY", "y", "[P18]")
+    eq("CONFIG_SPL_SUNXI_NAND_RESCUE", "y", "[P18]")
+    eq("CONFIG_SPL_SUNXI_NAND_RESCUE_RESETS", "3", "[P18]")
+    check(int(cfg.get("CONFIG_SPL_SUNXI_NAND_RESCUE_REG") or "0", 16) == 4,
+          "%s: CONFIG_SPL_SUNXI_NAND_RESCUE_REG=0x04 [P18, the register of P9]" % v,
+          cfg.get("CONFIG_SPL_SUNXI_NAND_RESCUE_REG"))
+    if cfg.get("CONFIG_BOOTCOUNT_AXP209") == "y":
+        check(cfg.get("CONFIG_SPL_SUNXI_NAND_RESCUE_REG") and cfg.get("CONFIG_BOOTCOUNT_AXP209_REG") and
+              int(cfg["CONFIG_SPL_SUNXI_NAND_RESCUE_REG"], 16) == int(cfg["CONFIG_BOOTCOUNT_AXP209_REG"], 16),
+              "%s: the SPL's resets count in the boot counter of P9 (same AXP209 register)" % v)
+    # the pre-DRAM stack's room (check_stack: no allocation before DRAM)
+    check(int(cfg.get("CONFIG_SPL_SYS_MALLOC_F_LEN") or "0", 16) == 0x400,
+          "%s: CONFIG_SPL_SYS_MALLOC_F_LEN=0x400 [SRAM for the SPL's stack]" % v,
+          cfg.get("CONFIG_SPL_SYS_MALLOC_F_LEN"))
 
 
 def check_sandbox_parity():
@@ -531,6 +548,26 @@ def check_stack(v, d, cfg):
     check(r["margin"] >= need,
           "%s: SPL SRAM stack margin %d B >= %d B (sp 0x%x, image end 0x%x, worst-case board_init_f %d B)"
           % (v, r["margin"], need, r["sp0"], r["end"], r["depth"]))
+    # The malloc_f area below gd is only 1 KiB (ctnand.config): nothing that
+    # runs on the SRAM stack may allocate. After board_init_f the SPL moves
+    # stack and heap to DRAM (SPL_STACK_R, SPL_STACK_R_MALLOC_SIMPLE_LEN).
+    e = elfcmp.Elf(elf, d)
+    reach = stackdepth.reachable(e, stackdepth.SRAM_ROOTS)
+    allocs = sorted(reach & {"malloc", "malloc_simple", "calloc", "memalign", "memalign_simple",
+                             "alloc_simple", "realloc", "mALLOc", "cALLOc", "mEMALIGn"})
+    check(not allocs, "%s: no allocation before DRAM: board_init_f reaches no malloc (%d functions)"
+          % (v, len(reach)), allocs)
+    check(int(cfg.get("CONFIG_SPL_STACK_R_MALLOC_SIMPLE_LEN") or "0", 16) > 0 and cfg.get("CONFIG_SPL_STACK_R") == "y",
+          "%s: after DRAM init the SPL's heap is in DRAM (SPL_STACK_R, SPL_STACK_R_MALLOC_SIMPLE_LEN)" % v)
+    # P17 and P18 are in the SPL: the table check of P17 where it is enabled,
+    # and P18's hook, which resets by the watchdog and enters FEL
+    names = {s.name for s in e.symbols}
+    rr = cfg.get("CONFIG_SPL_NAND_HYNIX_H27UCG8T2ATR_READ_RETRY") == "y"
+    check(("hynix_rr_parse" in names) == rr, "%s: SPL %s hynix_rr_parse() [P17]" % (v, "has" if rr else "has no"))
+    hook = [s for s in e.symbols if s.name == "spl_nand_load_failed" and s.type == elfcmp.STT_FUNC]
+    calls = stackdepth.frame_of(e, hook[0])[2] if hook else set()
+    check({"reset_cpu", "return_to_fel", "pmic_bus_read", "pmic_bus_write"} <= calls,
+          "%s: SPL spl_nand_load_failed() is P18's: counts in the PMIC, resets, enters FEL" % v, sorted(calls))
 
 
 # ---- patches ----------------------------------------------------------------

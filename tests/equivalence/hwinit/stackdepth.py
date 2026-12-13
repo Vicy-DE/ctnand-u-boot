@@ -190,6 +190,35 @@ def worst_depth(elf, roots):
     return best, path, notes
 
 
+def reachable(elf, roots):
+    """Names of every function a call tree from roots can reach, with the
+    same resolution of indirect calls as worst_depth() (an unresolved one
+    reaches every address-taken function)."""
+    byname = {}
+    for s in elf.symbols:
+        if s.type == STT_FUNC:
+            byname.setdefault(s.name, s)
+    taken = address_taken(elf)
+    seen, todo = set(), list(roots)
+    while todo:
+        n = todo.pop()
+        if n in seen:
+            continue
+        seen.add(n)
+        s = byname.get(n)
+        if not s:
+            continue
+        _f, _d, calls, tails, ind = frame_of(elf, s)
+        todo += list(calls | tails)
+        if ind:
+            rule = next((r for r in INDIRECT_TARGETS if re.match(r[0], n)), None)
+            if rule is None:
+                todo += [t for t in taken if t != n]
+            elif rule[1] is not None:
+                todo += [t for t in taken if re.match(rule[1], t)]
+    return seen
+
+
 def sram_stack(elf, spl_stack):
     """The SRAM stack of an SPL ELF (spl_stack: CONFIG_SPL_STACK).
 

@@ -24,6 +24,9 @@ Environment:
   TARBALL            U-Boot 2023.01 tarball (sha256 is checked)  [$DL/u-boot-2023.01.tar.bz2]
   P6                 read-retry patch; a path that does not exist
                      builds without it and skips ctnand-rr       [$DL/ctnand-readretry/P6-...patch]
+  P17                its SPL part, applied after P6 wherever P6
+                     is; a path that does not exist leaves it
+                     out                                         [$DL/ctnand-readretry/P17-...patch]
   LAYOUT             config fragment with MTDIDS/MTDPARTS        [$DL/ctnand-dt/generated/uboot-mtdparts.config]
   OUT                output directory                            [./out]
   WORK               build directory                             [./build]
@@ -45,6 +48,7 @@ DL=${DL:-$HERE/dl}
 LOCK=$HERE/inputs.lock
 TARBALL=${TARBALL:-$DL/u-boot-2023.01.tar.bz2}
 P6=${P6:-$DL/ctnand-readretry/P6-hynix-h27ucg8t2atr-read-retry.patch}
+P17=${P17:-$DL/ctnand-readretry/P17-spl-hynix-h27ucg8t2atr-read-retry.patch}
 LAYOUT=${LAYOUT:-$DL/ctnand-dt/generated/uboot-mtdparts.config}
 OUT=${OUT:-$HERE/out}
 WORK=${WORK:-$HERE/build}
@@ -109,6 +113,7 @@ variant_about() {
 }
 
 have_p6() { [ -f "$P6" ]; }
+have_p17() { [ -f "$P17" ]; }
 
 is_sandbox() { case $1 in sandbox*) return 0 ;; *) return 1 ;; esac; }
 
@@ -143,6 +148,7 @@ check_inputs() {
 	[ -f "$LAYOUT" ] || die "layout fragment not found: $LAYOUT (run ./fetch.sh)"
 	verify_locked "$LAYOUT"
 	if have_p6; then verify_locked "$P6"; fi
+	if have_p17; then verify_locked "$P17"; fi
 	TARBALL_SHA256=$tarball_sha
 }
 
@@ -237,7 +243,7 @@ kval() { sed -n "s/^$1=//p" "$2" | tr -d '"'; }
 
 # ---- one variant ----------------------------------------------------------
 build_variant() { # variant jobs
-	local v=$1 jobs=$2 spec defconfig stacks frags src out id p f s list with_p6=0
+	local v=$1 jobs=$2 spec defconfig stacks frags src out id p f s list with_p6=0 with_p17=0
 	spec=$(variant_spec "$v") || die "unknown variant $v (see --list)"
 	IFS=: read -r defconfig stacks frags <<<"$spec"
 	src=$WORK/$v
@@ -257,6 +263,10 @@ build_variant() { # variant jobs
 			     mapfile -t more <<<"$list"
 			     plist+=("${more[@]}") ;;
 			esac
+			# P17 (the SPL part of the read-retry support) right after P6
+			if [ "${s%\?}" = P6 ] && [ "$with_p6" = 1 ] && have_p17; then
+				plist+=("$P17"); with_p17=1
+			fi
 		done
 	fi
 	if is_sandbox "$v"; then
@@ -277,13 +287,18 @@ build_variant() { # variant jobs
 
 	# P6 adds its own Kconfig switches: enable every bool it introduces,
 	# except one that a fragment of the variant switches off (isolation
-	# builds)
-	local rrfrag=$src/ctnand-p6.config sym
+	# builds). The same for P17's, on the board variants: its option is
+	# for the sunxi SPL, which the sandbox does not have.
+	local rrfrag=$src/ctnand-p6.config sym rrsyms
 	if [ "$with_p6" = 1 ]; then
 		: > "$rrfrag"
-		for sym in $(patch_new_bools "$P6"); do
+		rrsyms=$(patch_new_bools "$P6")
+		if [ "$with_p17" = 1 ] && ! is_sandbox "$v"; then
+			rrsyms="$rrsyms $(patch_new_bools "$P17")"
+		fi
+		for sym in $rrsyms; do
 			if grep -qxF "# CONFIG_$sym is not set" "${flist[@]}"; then
-				log "$v: CONFIG_$sym of P6 stays off (variant fragment)"
+				log "$v: CONFIG_$sym of P6/P17 stays off (variant fragment)"
 				continue
 			fi
 			echo "CONFIG_$sym=y" >> "$rrfrag"
@@ -360,7 +375,7 @@ build_variant() { # variant jobs
 				"${BEACON_IP:-192.0.2.1}" "$out/tiny.scr"
 		fi ;;
 	esac
-	manifest "$v" "$src" "$out" "$id" "$with_p6"
+	manifest "$v" "$src" "$out" "$id" "$with_p6" "$with_p17"
 	[ "${KEEP_BUILD:-0}" = 1 ] || rm -rf "$src"
 	log "$v: done, $out"
 }
@@ -402,8 +417,8 @@ collect_arm() { # src out binman
 
 # The manifest names no host path, so that two builds of the same inputs in
 # different directories give the same file.
-manifest() { # variant src out id with_p6
-	local v=$1 src=$2 out=$3 id=$4 with_p6=$5 f kind hash name spl max img limit
+manifest() { # variant src out id with_p6 with_p17
+	local v=$1 src=$2 out=$3 id=$4 with_p6=$5 with_p17=$6 f kind hash name spl max img limit
 	{
 		echo "# ctnand U-Boot build manifest"
 		echo "variant        $v"
@@ -412,8 +427,10 @@ manifest() { # variant src out id with_p6
 		echo "source_date    $SOURCE_DATE_EPOCH"
 		if is_sandbox "$v"; then echo "compiler       $(gcc --version | head -n1)"
 		else echo "compiler       $("${CROSS_COMPILE}gcc" --version | head -n1)"; fi
-		if [ "$with_p6" = 1 ] && [ -s "$src/ctnand-p6.config" ]; then
-			echo "read_retry     yes (P6)"
+		if [ "$with_p6" = 1 ] && grep -qx 'CONFIG_SPL_NAND_HYNIX_H27UCG8T2ATR_READ_RETRY=y' "$src/.config"; then
+			echo "read_retry     yes (P6; in the SPL: P17)"
+		elif [ "$with_p6" = 1 ] && [ -s "$src/ctnand-p6.config" ]; then
+			echo "read_retry     yes (P6$([ "$with_p17" = 1 ] && echo '; P17 applied, not in this build'))"
 		elif [ "$with_p6" = 1 ]; then
 			echo "read_retry     no (P6 applied, its options off by a variant fragment)"
 		else
@@ -459,6 +476,8 @@ for arg; do
 		done
 		if have_p6; then echo "P6: $P6"
 		else echo "P6: not present ($P6); ctnand-rr, ctnand-rr-bc and sandbox-rr-bc are skipped"; fi
+		if have_p17; then echo "P17: $P17"
+		else echo "P17: not present ($P17); the SPL is built without read-retry"; fi
 		exit 0 ;;
 	--all) read -r -a variants <<<"$VARIANTS_ALL" ;;
 	-*) usage >&2; exit 2 ;;

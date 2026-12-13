@@ -64,7 +64,7 @@ CONFIG = {
                              'UBI minimum I/O unit of two 8192-byte pages (16384 B), as Linux writes the UBI '
                              'through mlcguard with unit_pages=2; the attach is always read-only'),
     'NAND_HYNIX_H27UCG8T2ATR_READ_RETRY': (None, 'y', 'proper', 'P6 (ctnand-rr only)',
-                                           'Hynix read-retry in U-Boot proper; "the SPL is unchanged"'),
+                                           'Hynix read-retry in U-Boot proper; its SPL part is P17 (item R1)'),
     # version
     'LOCALVERSION_AUTO': ('y', 'n', 'proper+spl', 'build.sh',
                           'version suffix -ctnand-<input hash> set by build.sh (banner string only)'),
@@ -75,6 +75,18 @@ CONFIG = {
                                    'header and data CRC of the uImage are checked; P2 checks per copy'),
     'SPL_RAW_IMAGE_SUPPORT': ('y', 'n', 'spl', 'P2 / ctnand.config',
                               'a copy without uImage header fails (falls back) instead of being started raw'),
+    # SPL: no dead end (P18)
+    'SPL_NAND_LOAD_RETRY': (None, 'y', 'spl', 'P18 / ctnand.config',
+                            'no U-Boot copy loaded: nand_init() (controller and chip reset) and every copy once more'),
+    'SPL_SUNXI_NAND_RESCUE': (None, 'y', 'spl', 'P18 / ctnand.config',
+                              'then watchdog resets, counted in the AXP209 data buffer, then the boot ROM\'s FEL mode'),
+    'SPL_SUNXI_NAND_RESCUE_REG': (None, '0x04', 'spl', 'P18 / ctnand.config',
+                                  'the count in AXP209 register 0x04, magic 0xbc in 0x05: the P9 boot counter'),
+    'SPL_SUNXI_NAND_RESCUE_RESETS': (None, '3', 'spl', 'P18 / ctnand.config', 'at most 3 resets, then FEL'),
+    # SPL memory layout before DRAM
+    'SPL_SYS_MALLOC_F_LEN': ('0x2000', '0x400', 'spl', 'ctnand.config',
+                             'the pre-DRAM malloc area below gd: nothing allocates before DRAM '
+                             '(tests/check-static.py), and 7 KiB of it become room for the SRAM stack (item M2)'),
 }
 
 # Header-only #defines in u-boot.cfg (not Kconfig symbols)
@@ -118,17 +130,35 @@ SPL_SYMBOLS = {
     'crc32_no_comp': ({'ONLY-B'}, 'P2 / SPL_LEGACY_IMAGE_CRC_CHECK', 'lib/crc32.c'),
     'crc32_wd': ({'ONLY-B'}, 'P2 / SPL_LEGACY_IMAGE_CRC_CHECK', 'lib/crc32.c'),
     'crc_table': ({'ONLY-B'}, 'P2 / SPL_LEGACY_IMAGE_CRC_CHECK', 'lib/crc32.c table (1 KiB)'),
-    'spl_nand_load_image': ({'CODE'}, 'P2',
+    'spl_nand_load_image': ({'CODE'}, 'P2, P18',
         'loads copy A (0x800000) through spl_nand_load_copy(); on any error prints '
-        '"SPL: U-Boot copy at 0x800000 bad (<err>), trying 0xc00000" and loads copy B'),
+        '"SPL: U-Boot copy at 0x800000 bad (<err>), trying 0xc00000" and loads copy B (P2). If neither '
+        'loads: "SPL: NAND reset, trying again", nand_init() and both copies once more, then '
+        'spl_nand_load_failed() (P18)'),
+    'spl_nand_load_failed': ({'ONLY-B'}, 'P18 / SPL_SUNXI_NAND_RESCUE',
+        'only when no U-Boot copy loads, also after the NAND reset: reads the count in the AXP209 data '
+        'buffer (pmic_bus_read/write, registers 0x04/0x05), and below 3 increments it, reads it back and '
+        'resets by the watchdog (reset_cpu(), unchanged); otherwise return_to_fel() to the boot ROM\'s FEL '
+        'entry 0xffff0020. After DRAM init, on the DRAM stack'),
+    'board_init_f_alloc_reserve': ({'CODE'}, 'ctnand.config SPL_SYS_MALLOC_F_LEN',
+        'one immediate: the reserve below SPL_STACK is gd + 0x400 instead of gd + 0x2000, so the '
+        'pre-DRAM stack starts at 0x7b00 instead of 0x5f00 (item M2); nothing allocates before DRAM'),
+    'conf.0': ({'ONLY-A'}, 'P18',
+        'the configuration that nand_spl_load_image() keeps in a function static is now nand_conf at file '
+        'scope, so that nand_init() can clear it'),
+    'nand_conf': ({'ONLY-B'}, 'P18', 'see conf.0: the same 24-byte struct nfc_config, in .bss'),
+    'nand_init': ({'CODE'}, 'P18',
+        'one store more before the unchanged controller and chip reset: nand_conf.valid = false, so that '
+        'the reads after a second nand_init() detect and apply the page format again'),
     'spl_nand_load_copy': ({'ONLY-B'}, 'P2',
         'spl_nand_load_element() (inlined, unchanged) + data CRC check of this copy'),
-    'nand_spl_load_image': ({'CODE'}, 'P14',
+    'nand_spl_load_image': ({'CODE'}, 'P14, P18',
         'sunxi_nand_spl.c: nand_read_buffer(), which GCC inlines here together with the format '
         'detection, keeps the seed period in a register and restores it when the re-read of an '
-        'uncorrectable page fails, and does not retry with a period of 0. The register allocation of '
-        'the whole function changes with it; item L1 checks that the source differs only inside '
-        'nand_read_buffer(). Runs after DRAM init, on the DRAM stack'),
+        'uncorrectable page fails, and does not retry with a period of 0 (P14); the configuration is the '
+        'file-scope nand_conf instead of a function static (P18). The register allocation of the whole '
+        'function changes with it; item L1 checks that the source differs only there and in nand_init(). '
+        'Runs after DRAM init, on the DRAM stack'),
 }
 
 # U-Boot proper, hardware-related files only (see HW_PREFIXES in hwinit.py)

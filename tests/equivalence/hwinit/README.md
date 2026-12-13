@@ -38,8 +38,9 @@ recorded run used the archive.
 ## Result
 
 **Overall: EXPECTED-DIFF.** There is no UNEXPECTED-DIFF. Every difference
-comes from P1, P2, P14, P6 or the `ctnand.config` / layout fragments, and
-none of them touches DRAM, clock, PMIC, UART or pinmux initialisation.
+comes from P1, P2, P14, P18, P6, P17 or the `ctnand.config` / layout
+fragments, and none of them touches DRAM, clock, PMIC, UART or pinmux
+initialisation.
 
 | item | check | result |
 |---|---|---|
@@ -47,15 +48,15 @@ none of them touches DRAM, clock, PMIC, UART or pinmux initialisation.
 | P2 | the public rebuild (2023.01 + `proven/`) has the code of the proven ELFs | PASS |
 | P3 | the analysed ctnand ELFs are those of `out/ctnand` | PASS |
 | T1 | the comparison does flag a real hardware-init change | PASS: a ctnand SPL rebuilt with `DRAM_CLK` 480 and `AXP_DCDC2_VOLT` 1425 shows exactly `dram_para` and `sunxi_board_init` as CODE |
-| C1 | `.config`, all 1775 options | EXPECTED-DIFF: 45 differ, all expected; 394 hardware options, 4 differ (3 SPL loader options from P2, `NAND_BBT_READONLY` from P4) |
+| C1 | `.config`, all 1775 options | EXPECTED-DIFF: 45 differ, all expected; 394 hardware options, 4 differ (3 SPL loader options from P2, `NAND_BBT_READONLY` from P4). Since P18: 1780 options, 51 differ, among them the four P18 options and `SPL_SYS_MALLOC_F_LEN` 0x2000 -> 0x400 |
 | C2 | board-header `#define`s (UART clock/ports, SDRAM base, init RAM) | PASS |
 | D1 | control DTB, 202 nodes | EXPECTED-DIFF: 3 properties of `nand@0` (P1) |
-| M1 | SPL machine code, 268 symbols | EXPECTED-DIFF: every DRAM/clock/PMIC/I2C/UART/GPIO/timer function and the NAND controller set-up is IDENTICAL or RELOC; differences only in the image-load path (P2) and in the NAND read loop (P14) |
-| M2 | SPL SRAM stack during `board_init_f` | EXPECTED-DIFF: same demand (≤ 464 B), margin 2332 → 784 B; fails below 512 B |
+| M1 | SPL machine code, 268 symbols | EXPECTED-DIFF: every DRAM/clock/PMIC/I2C/UART/GPIO/timer function and the NAND controller set-up is IDENTICAL or RELOC; differences only in the image-load path (P2, P18), in the NAND read loop (P14), in `nand_init()` (P18: the configuration is detected again after a reset) and in `board_init_f_alloc_reserve` (one immediate: the smaller pre-DRAM malloc area) |
+| M2 | SPL SRAM stack during `board_init_f` | EXPECTED-DIFF: same demand (≤ 464 B); margin 2332 → 784 B with P2 and P14; since P18 the pre-DRAM malloc area is 0x400 instead of 0x2000 (nothing allocates before DRAM), the stack starts at 0x7b00 instead of 0x5f00, margin 7656 B; fails below 512 B |
 | M3 | U-Boot proper, hardware-related files (710 symbols) | EXPECTED-DIFF: 708 IDENTICAL/RELOC; `env_get_location` (no stored env) and `ofnode_get_path` (CMD_MTD off) |
-| L1 | SPL NAND loader | EXPECTED-DIFF: copy A at 0x800000 (block 4), loaded as before; P2 adds copy B at block 6 and CRC checks; the reader's source differs only inside `nand_read_buffer()` (P14) |
-| S1 | size budget | EXPECTED-DIFF: SPL 21428 → 22976 B of 24480 B; same eGON header and length |
-| R1 | ctnand-rr vs ctnand | EXPECTED-DIFF: same SPL code; U-Boot proper differs only by P6 |
+| L1 | SPL NAND loader | EXPECTED-DIFF: copy A at 0x800000 (block 4), loaded as before; P2 adds copy B at block 6 and CRC checks; the reader's source differs only inside `nand_read_buffer()` (P14), `nand_init()` and the configuration static (P18); with no copy loadable P18 resets the NAND, tries again, resets the board (counted) and enters FEL instead of hanging |
+| S1 | size budget | EXPECTED-DIFF: SPL 21428 → 22976 B of 24480 B (`ctnand`; 23272 B since P18); same eGON header and length |
+| R1 | ctnand-rr vs ctnand | EXPECTED-DIFF: the SPL differs only by P17 (13 symbols: level 0 at NAND init and the per-page read-retry, after DRAM init); U-Boot proper differs only by P6 |
 | R2 | ctnand-rr-bc (the shipped default, P6 + P9) vs ctnand-rr | EXPECTED-DIFF: the bootcount options; SPL: `board_init_r` only, where U-Boot's own `bootcount_inc()` call reduces to one read of `gd->flags` (the SPL has empty `bootcount_load/store`); U-Boot proper: the sunxi PMIC bus helpers (`pmic_bus_init/read/write`) and `uclass_get_device_by_driver`, linked in for P9's AXP209 backend; no other hardware-related symbol differs |
 
 ## Which binaries are "proven" (P1, P2)
@@ -371,8 +372,14 @@ valid. The BROM therefore loads the same 24 KiB in both cases.
 
 ### ctnand-rr (R1)
 
-The only `.config` difference is `NAND_HYNIX_H27UCG8T2ATR_READ_RETRY=y`. The
-SPL is IDENTICAL in all 263 symbols, as P6 says ("the SPL is unchanged").
+The `.config` differences are `NAND_HYNIX_H27UCG8T2ATR_READ_RETRY=y` (P6) and,
+since P17, `SPL_NAND_HYNIX_H27UCG8T2ATR_READ_RETRY=y`. Before P17 the SPL
+was IDENTICAL in all 263 symbols. P17 adds its own code
+(`sunxi_nand_spl_hynix_rr.c`, the ID check and table validation of
+`hynix_rr.c`) and changes `nand_init` (the read-retry set-up after the
+unchanged controller and chip reset) and `nand_spl_load_image` (the
+per-page retry in the inlined `nand_read_buffer()`); all of it runs after
+DRAM init, and nothing else in the SPL differs.
 In U-Boot proper's hardware files:
 - `board_quiesce_devices` is new and called by bootm just before the kernel
   starts, to restore the chip's default read thresholds.

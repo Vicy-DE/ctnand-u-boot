@@ -500,10 +500,11 @@ def check_spl_code(rep, pelf, nelf):
         it.worse(v)
     from collections import Counter
     cnt = Counter(r.status for r in res)
-    it.summary = '%d symbols: %s; every difference in the boot-image path (P2, P14)' % (
+    it.summary = '%d symbols: %s; every difference in the boot-image path (P2, P14, P18) or the pre-DRAM reserve' % (
         len(res), ', '.join('%s %d' % (k, cnt[k]) for k in ('IDENTICAL', 'RELOC', 'STRINGS', 'CODE', 'ONLY-A', 'ONLY-B') if cnt[k]))
     if any(v == UNEXP for _r, v, _w in judged):
-        it.summary = it.summary.replace('every difference in the boot-image path (P2, P14)', 'UNEXPECTED differences')
+        it.summary = it.summary.replace('every difference in the boot-image path (P2, P14, P18) or the pre-DRAM reserve',
+                                        'UNEXPECTED differences')
     it.add('| category | symbols | IDENTICAL | RELOC | other |')
     it.add('|---|---|---|---|---|')
     for c, _pre in SPL_CATS:
@@ -550,7 +551,7 @@ def stack_check(rep, pelf, nelf, pcfg, ncfg):
         if n['notes'][k]:
             it.add('- %s: %s' % (k, ', '.join(sorted(n['notes'][k]))))
     it.add('- After board_init_f the SPL moves its stack to DRAM (SPL_STACK_R, 0x%x); board_init_r, '
-           'the NAND loader, P2 and P14 run there.' % as_int(ncfg.get('SPL_STACK_R_ADDR')))
+           'the NAND loader, P2, P14, P17 and P18 run there.' % as_int(ncfg.get('SPL_STACK_R_ADDR')))
     it.add('- Guard: the margin of the new SPL must be at least %d B (stackdepth.MIN_SRAM_MARGIN; '
            'tests/check-static.py applies the same limit to every variant): %s.' % (
                need, 'met' if n['margin'] >= need else 'NOT MET'))
@@ -563,6 +564,19 @@ def stack_check(rep, pelf, nelf, pcfg, ncfg):
         it.summary = ('same stack demand (%d B, static upper bound) and same initial sp 0x%x; the larger image '
                       'leaves %d B instead of %d B of margin (minimum %d B)' % (
                           n['depth'], n['sp0'], n['margin'], p['margin'], need))
+    elif (p['depth'] == n['depth'] and p['top'] == n['top'] and
+          p['reserve'] - n['reserve'] == as_int(pcfg.get('SPL_SYS_MALLOC_F_LEN')) - as_int(ncfg.get('SPL_SYS_MALLOC_F_LEN'))):
+        it.worse(EXP)
+        it.add('- The reserve below SPL_STACK (gd and the pre-DRAM malloc area) shrinks by exactly the change '
+               'of SPL_SYS_MALLOC_F_LEN (0x%x -> 0x%x, ctnand.config): the stack starts at 0x%x instead of 0x%x. '
+               'Nothing in the SPL allocates before DRAM (tests/check-static.py: board_init_f reaches no malloc); '
+               'gd stays at the top of SRAM A2.' % (
+                   as_int(pcfg.get('SPL_SYS_MALLOC_F_LEN')), as_int(ncfg.get('SPL_SYS_MALLOC_F_LEN')), n['sp0'], p['sp0']))
+        it.summary = ('same stack demand (%d B, static upper bound); the pre-DRAM malloc area is 0x%x instead of 0x%x '
+                      '(ctnand.config), so the stack starts at 0x%x instead of 0x%x and %d B stay free instead of %d B '
+                      '(minimum %d B)' % (n['depth'], as_int(ncfg.get('SPL_SYS_MALLOC_F_LEN')),
+                                          as_int(pcfg.get('SPL_SYS_MALLOC_F_LEN')), n['sp0'], p['sp0'],
+                                          n['margin'], p['margin'], need))
     else:
         it.worse(UNEXP)
         it.summary = 'stack demand or layout differs: %d -> %d B' % (p['depth'], n['depth'])
@@ -637,25 +651,30 @@ def check_proper_code(rep, pelf, nelf):
 
 
 # ---- SPL NAND loader ---------------------------------------------------------------------
-def source_diff_in(a, b, func):
+def source_diff_in(a, b, funcs):
     """Compare two versions of a C file: (changed lines in b, True if every
-    change lies inside the body of func in b); (None, False) if a file or
-    the function is missing."""
+    change lies inside one of funcs in b: its body, or the lines between the
+    end of the function before it and its first line, e.g. a new file-scope
+    variable it uses); (None, False) if a file or a function is missing."""
     import difflib
     try:
         la, lb = open(a).read().split('\n'), open(b).read().split('\n')
     except OSError:
         return None, False
-    start = next((i for i, l in enumerate(lb) if re.match(r'^static .*\b%s\(' % re.escape(func), l)), None)
-    if start is None:
-        return None, False
-    end = next(i for i in range(start, len(lb)) if lb[i] == '}')
+    regions = []
+    for func in ([funcs] if isinstance(funcs, str) else funcs):
+        start = next((i for i, l in enumerate(lb) if re.match(r'^(static )?\w.*\b%s\(' % re.escape(func), l)), None)
+        if start is None:
+            return None, False
+        end = next(i for i in range(start, len(lb)) if lb[i] == '}')
+        before = max([i for i in range(start) if lb[i] == '}'] or [-1])
+        regions.append((before, end))
     changed, inside = 0, True
     for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(None, la, lb, autojunk=False).get_opcodes():
         if tag == 'equal':
             continue
         changed += max(j2 - j1, 1)
-        if not (start < j1 and j2 <= end):
+        if not any(s < j1 and j2 <= e for s, e in regions):
             inside = False
     return changed, inside
 
@@ -700,21 +719,25 @@ def check_nand_loader(rep, pelf, nelf, pcfg, ncfg, spl_res, ptree, ntree, imgs):
            '(`static struct nfc_config conf`).' % (objs['proven'], objs['new'], ', '.join(used) or 'no CONFIG_'))
     reader = [r for r in spl_res if r.src == 'drivers/mtd/nand/raw/sunxi_nand_spl.c']
     # P14 changes nand_read_buffer(), which is inlined into nand_spl_load_image
-    # (as is the format detection): that symbol may differ if, and only if,
-    # the source differs nowhere else.
-    p14 = {'nand_spl_load_image': 'CODE'}
+    # (as is the format detection); P18 moves the configuration static of
+    # nand_spl_load_image() to file scope (nand_conf) and clears it in
+    # nand_init(). These symbols may differ if, and only if, the source
+    # differs nowhere else.
+    p14 = {'nand_spl_load_image': 'CODE', 'nand_init': 'CODE', 'conf.0': 'ONLY-A', 'nand_conf': 'ONLY-B'}
     changed, inside = source_diff_in(os.path.join(ptree, 'drivers/mtd/nand/raw/sunxi_nand_spl.c'), src,
-                                     'nand_read_buffer')
+                                     ('nand_read_buffer', 'nand_init', 'nand_spl_load_image'))
     bad = [r for r in reader if r.status not in OK_CODE and not (p14.get(r.name) == r.status and inside)]
     it.add('- `sunxi_nand_spl.c` machine code: %s' % ', '.join('%s %s' % (r.name, r.status) for r in reader))
     it.add('- `sunxi_nand_spl.c` source, proven vs new: %s' % (
         'identical' if changed == 0 else
         '%d changed lines, all inside nand_read_buffer() (P14: the seed period is restored after a failed '
-        're-read, no retry with a period of 0). nand_detect_config(), nand_detect_ecc_config(), '
-        'nand_read_page() and the tables are the same source; the compiler inlines them and '
-        'nand_read_buffer() into nand_spl_load_image, whose machine code therefore differs as a whole'
-        % changed if inside else
-        '%s changed lines, NOT confined to nand_read_buffer()' % (changed if changed is not None else 'unknown:')))
+        're-read, no retry with a period of 0), nand_init() and nand_spl_load_image() (P18: the configuration '
+        'static becomes nand_conf at file scope, declared right before nand_init(), which clears it). '
+        'nand_detect_config(), nand_detect_ecc_config(), nand_read_page() and the tables are the same source; '
+        'the compiler inlines them and nand_read_buffer() into nand_spl_load_image, whose machine code '
+        'therefore differs as a whole' % changed if inside else
+        '%s changed lines, NOT confined to nand_read_buffer(), nand_init() and nand_spl_load_image()' % (
+            changed if changed is not None else 'unknown:')))
     if bad or not reader or (changed and not inside) or changed is None:
         it.worse(UNEXP)
     chain = {r.name: r.status for r in spl_res if r.name in (
@@ -763,9 +786,12 @@ def check_nand_loader(rep, pelf, nelf, pcfg, ncfg, spl_res, ptree, ntree, imgs):
     it.add('| readable, but no uImage magic | starts the data as a raw u-boot.bin (SPL_RAW_IMAGE_SUPPORT) | -EINVAL, block 6 |')
     it.add('| erased or unreadable first page | page-format detection fails: "SPL: failed to boot from all boot '
            'devices", hang | block 6 (detection runs again there) |')
-    it.add('| block 6 bad as well | — | "SPL: failed to boot from all boot devices", hang (the proven end state) |')
-    it.summary = ('copy A 0x800000 (block 4) in both; reader source equal except nand_read_buffer() (P14); new: copy B '
-                  '0xc00000 (block 6), header+data CRC per copy, no raw-image fallback (P2)')
+    it.add('| block 6 bad as well | — | proven end state with P2 alone: "SPL: failed to boot from all boot devices", '
+           'hang. With P18: "SPL: NAND reset, trying again", nand_init() and both copies once more; then up to 3 '
+           'watchdog resets, counted in AXP209 register 0x04 (magic 0xbc in 0x05), then the boot ROM\'s FEL mode |')
+    it.summary = ('copy A 0x800000 (block 4) in both; reader source equal except nand_read_buffer() (P14), nand_init() '
+                  'and the configuration static (P18); new: copy B 0xc00000 (block 6), header+data CRC per copy, no '
+                  'raw-image fallback (P2), no dead end (P18)')
     # the element loader of proven spl_nand_load_image (after nand_init and
     # spl_get_load_buffer) against new spl_nand_load_copy, offsets removed
     import difflib
@@ -946,14 +972,19 @@ def check_rr(rep, a, nelf_spl, ncfg):
     rcfg = parse_config(os.path.join(R, '.config'))
     cd = [s for s in sorted(set(ncfg) | set(rcfg)) if not same_value(ncfg.get(s), rcfg.get(s))]
     it.add('- .config differences: %s' % (', '.join('%s %s -> %s' % (s, fmt(ncfg.get(s)), fmt(rcfg.get(s))) for s in cd) or 'none'))
-    if [s for s in cd if s != 'NAND_HYNIX_H27UCG8T2ATR_READ_RETRY']:
+    if [s for s in cd if s not in ('NAND_HYNIX_H27UCG8T2ATR_READ_RETRY', 'SPL_NAND_HYNIX_H27UCG8T2ATR_READ_RETRY')]:
         it.worse(UNEXP)
     res = elfcmp.compare(nelf_spl, elfcmp.Elf(os.path.join(R, 'spl/u-boot-spl'), R), ('ctnand', 'ctnand-rr'))
     bad = [r for r in res if r.status not in OK_CODE and not (r.name == 'preloader_console_init' and r.status == 'STRINGS')]
+    p17 = [r for r in bad if RR_SPL.get((r.name, r.src, r.status))]
+    bad = [r for r in bad if r not in p17]
     it.add('- SPL: %d symbols, %d identical, %d relocated only%s' % (
         len(res), sum(r.status == 'IDENTICAL' for r in res), sum(r.status == 'RELOC' for r in res),
         '; differ: ' + ', '.join('%s %s' % (r.name, r.status) for r in bad) if bad else
-        '; no code difference (only the banner literal in .rodata carries another build id)'))
+        '; no other code difference than P17 (below; the banner literal in .rodata carries another build id)'))
+    for r in p17:
+        it.add('- %s `%s` (%s, %s): %s' % (EXP, r.name, r.src, r.status, RR_SPL[(r.name, r.src, r.status)]))
+        it.worse(EXP)
     if bad:
         it.worse(UNEXP)
     pe = elfcmp.Elf(os.path.join(a.new_tree, 'u-boot'), a.new_tree)
@@ -974,9 +1005,29 @@ def check_rr(rep, a, nelf_spl, ncfg):
         why = rr_ok.get((r.name, r.src, r.status))
         it.add('- %s `%s` (%s, %s)%s' % (EXP if why else UNEXP, r.name, r.src, r.status, ': ' + why if why else ''))
         it.worse(EXP if why else UNEXP)
-    it.summary = 'SPL code identical to ctnand; U-Boot proper hardware files differ only by P6 (%d symbols)' % len(hw) \
-        if it.status in (PASS, EXP) else 'UNEXPECTED differences, see below'
+    it.summary = ('SPL differs from ctnand only by P17 (%d symbols: level 0 and read-retry at NAND init, after '
+                  'DRAM init); U-Boot proper hardware files differ only by P6 (%d symbols)' % (len(p17), len(hw))
+                  if it.status in (PASS, EXP) else 'UNEXPECTED differences, see below')
     return it
+
+
+# R1: what P17 (the SPL part of the read-retry support) may change in the SPL
+_P17_NEW = ('P17: sunxi_nand_spl_hynix_rr.c, called only from nand_init() (READ ID, OTP read, level 0, one '
+            'page read) and from nand_read_buffer() for a page that ECC cannot correct; after DRAM init, on the '
+            'DRAM stack; the table buffer is in the SPL BSS (DRAM)')
+_P17_RR = 'P17 / P6: hynix_rr.c, shared with U-Boot proper and the Linux module; the SPL links the ID check and the table validation'
+RR_SPL = {(n, 'drivers/mtd/nand/raw/sunxi_nand_spl_hynix_rr.c', 'ONLY-B'): _P17_NEW for n in (
+    'hrr_spl', 'hrr_spl_nfc', 'hrr_spl_ops', 'hrr_spl_otp_entry', 'hrr_spl_otp_exit',
+    'hrr_spl_read_row', 'hrr_spl_set_level')}
+RR_SPL.update({(n, 'drivers/mtd/nand/raw/hynix_rr.c', 'ONLY-B'): _P17_RR for n in (
+    'hynix_rr_chip_id', 'hynix_rr_id_matches', 'hynix_rr_parse', 'hynix_rr_reg_addr')})
+RR_SPL.update({
+    ('nand_init', 'drivers/mtd/nand/raw/sunxi_nand_spl.c', 'CODE'):
+        'P17: after the unchanged controller and chip reset, the inlined read-retry set-up (READ ID; '
+        'for the H27UCG8T2ATR-BC only the OTP read, level 0 and one page read)',
+    ('nand_spl_load_image', 'drivers/mtd/nand/raw/sunxi_nand_spl.c', 'CODE'):
+        'P17: nand_read_buffer(), inlined here, reads a page that ECC cannot correct again at the '
+        'other read-retry levels, then restores level 0'})
 
 
 # R2: what P9 may change between ctnand-rr and ctnand-rr-bc. .config: symbol ->

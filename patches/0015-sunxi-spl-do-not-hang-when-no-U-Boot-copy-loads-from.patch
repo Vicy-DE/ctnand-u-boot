@@ -1,0 +1,274 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Sun, 13 Dec 2026 07:40:01 +0100
+Subject: [PATCH] sunxi: spl: do not hang when no U-Boot copy loads from NAND
+
+When the SPL, booted from NAND, cannot load any U-Boot copy, it prints
+"failed to boot from all boot devices" and hangs until the board is
+reset by hand. On a headless board this is a dead end. It happened on a
+Cubietruck whose NAND chip had been left at a read-retry level by a warm
+reset: the boot ROM still loaded the SPL, but the SPL read neither copy.
+
+- spl_nand: with SPL_NAND_LOAD_RETRY, call nand_init() once more and
+  try every copy a second time; then call spl_nand_load_failed(), a weak
+  hook for the board, before giving up.
+- sunxi_nand_spl: nand_init() forgets the detected configuration, so
+  that the reads after a second nand_init() detect it again and apply it
+  to the freshly reset controller.
+- sunxi: SPL_SUNXI_NAND_RESCUE implements the hook. While the count in
+  an AXP209 data buffer register (default 0x04, magic 0xbc in 0x05, the
+  layout of BOOTCOUNT_AXP209) is below SPL_SUNXI_NAND_RESCUE_RESETS
+  (default 3), it increments the count, reads it back and resets the SoC
+  by the watchdog. Otherwise, or if the PMIC cannot be read or written,
+  it enters FEL at the boot ROM's FEL entry (0xffff0020 on A10, A13 and
+  A20) with the CPU state the boot ROM handed over (return_to_fel()), so
+  that the board waits for USB instead of hanging.
+
+The count is cleared by whatever clears the boot counter, normally the
+booted system once the boot is complete. With BOOTCOUNT_AXP209 on the
+same register, U-Boot proper counts these resets as failed starts.
+Never more than SPL_SUNXI_NAND_RESCUE_RESETS resets in a row: a reset
+happens only after the incremented count was read back.
+---
+ arch/arm/mach-sunxi/Kconfig           | 32 +++++++++++++++++++++
+ arch/arm/mach-sunxi/board.c           | 37 ++++++++++++++++++++++++
+ common/spl/Kconfig                    |  9 ++++++
+ common/spl/spl_nand.c                 | 41 ++++++++++++++++++++-------
+ drivers/mtd/nand/raw/sunxi_nand_spl.c | 10 +++++--
+ include/nand.h                        |  1 +
+ 6 files changed, 116 insertions(+), 14 deletions(-)
+
+diff --git a/arch/arm/mach-sunxi/Kconfig b/arch/arm/mach-sunxi/Kconfig
+index dbe6005daab1448e507bafc5d25e008841bc17c3..d393bc02453c7be3cdbdf0e2b3bf2bcd39e0a8a9 100644
+--- a/arch/arm/mach-sunxi/Kconfig
++++ b/arch/arm/mach-sunxi/Kconfig
+@@ -1018,6 +1018,38 @@ config SPL_SPI_SUNXI
+ 	  sunxi SPI Flash. It uses the same method as the boot ROM, so does
+ 	  not need any extra configuration.
+ 
++config SPL_SUNXI_NAND_RESCUE
++	bool "SPL: watchdog reset, then FEL, when no U-Boot loads from NAND"
++	depends on SPL_NAND_SUPPORT && NAND_SUNXI && AXP209_POWER
++	depends on MACH_SUN4I || MACH_SUN5I || MACH_SUN7I
++	help
++	  When the SPL, booted from NAND, can load no U-Boot copy (also
++	  not after the reset of SPL_NAND_LOAD_RETRY), it does not hang.
++	  While the count in the AXP209 data buffer register
++	  SPL_SUNXI_NAND_RESCUE_REG (magic 0xbc in the next register, the
++	  layout of BOOTCOUNT_AXP209) is below SPL_SUNXI_NAND_RESCUE_RESETS,
++	  it increments the count, reads it back and resets the SoC by the
++	  watchdog. Otherwise, or if the PMIC cannot be read or written, it
++	  enters the boot ROM's FEL mode, where the board waits for USB.
++	  Whatever clears the boot counter (the booted system) clears the
++	  count; with BOOTCOUNT_AXP209 on the same register, U-Boot counts
++	  these resets as failed starts.
++
++config SPL_SUNXI_NAND_RESCUE_RESETS
++	int "Watchdog resets before FEL"
++	depends on SPL_SUNXI_NAND_RESCUE
++	range 0 254
++	default 3
++
++config SPL_SUNXI_NAND_RESCUE_REG
++	hex "AXP209 data buffer register of the count"
++	depends on SPL_SUNXI_NAND_RESCUE
++	range 0x04 0x0e
++	default 0x04
++	help
++	  The count is kept in this register and the magic byte 0xbc in
++	  the next one. Equal to BOOTCOUNT_AXP209_REG if that is enabled.
++
+ config PINE64_DT_SELECTION
+ 	bool "Enable Pine64 device tree selection code"
+ 	depends on MACH_SUN50I
+diff --git a/arch/arm/mach-sunxi/board.c b/arch/arm/mach-sunxi/board.c
+index 0c4b6dd1ca3544b854d12d46d084a355d12997f8..4a71c548bfeab16526100214d7e87054b2160cfd 100644
+--- a/arch/arm/mach-sunxi/board.c
++++ b/arch/arm/mach-sunxi/board.c
+@@ -26,6 +26,7 @@
+ #include <asm/arch/timer.h>
+ #include <asm/arch/tzpc.h>
+ #include <asm/arch/mmc.h>
++#include <asm/arch/pmic_bus.h>
+ 
+ #include <linux/compiler.h>
+ 
+@@ -196,6 +197,42 @@ static int spl_board_load_image(struct spl_image_info *spl_image,
+ 	return 0;
+ }
+ SPL_LOAD_IMAGE_METHOD("FEL", 0, BOOT_DEVICE_BOARD, spl_board_load_image);
++
++#if CONFIG_IS_ENABLED(SUNXI_NAND_RESCUE)
++#define NAND_RESCUE_REG		CONFIG_SPL_SUNXI_NAND_RESCUE_REG
++#define NAND_RESCUE_MAGIC	0xbc	/* as BOOTCOUNT_AXP209 */
++
++/*
++ * No U-Boot copy could be loaded from NAND, also not after a NAND reset.
++ * Reset by the watchdog while the count in the AXP209 data buffer is below
++ * the limit, after counting this reset there and reading the count back.
++ * Then, or if the PMIC fails, enter FEL at the boot ROM's FEL entry, with
++ * the CPU state the boot ROM handed over: the board waits for USB.
++ */
++void spl_nand_load_failed(void)
++{
++	u8 magic, count, check;
++
++	puts("SPL: no U-Boot loaded, ");
++	if (!pmic_bus_read(NAND_RESCUE_REG + 1, &magic) &&
++	    !pmic_bus_read(NAND_RESCUE_REG, &count)) {
++		if (magic != NAND_RESCUE_MAGIC)
++			count = 0;
++		if (count < CONFIG_SPL_SUNXI_NAND_RESCUE_RESETS &&
++		    !pmic_bus_write(NAND_RESCUE_REG, count + 1) &&
++		    !pmic_bus_write(NAND_RESCUE_REG + 1, NAND_RESCUE_MAGIC) &&
++		    !pmic_bus_read(NAND_RESCUE_REG, &check) &&
++		    check == count + 1) {
++			printf("reset %u of %u\n", check,
++			       CONFIG_SPL_SUNXI_NAND_RESCUE_RESETS);
++			reset_cpu();
++		}
++	}
++	puts("entering FEL\n");
++	/* FEL entry of the A10/A13/A20 boot ROM (sunxi-tools fel-sdboot.S) */
++	return_to_fel(fel_stash.sp, SUNXI_BROM_BASE + 0x20);
++}
++#endif
+ #endif /* CONFIG_SPL_BUILD */
+ 
+ #define SUNXI_INVALID_BOOT_SOURCE	-1
+diff --git a/common/spl/Kconfig b/common/spl/Kconfig
+index d774c930a80b0772e29188ebfbd7b5edbe1219a8..7dc724992a057a165ba97cb811d46e5a46513399 100644
+--- a/common/spl/Kconfig
++++ b/common/spl/Kconfig
+@@ -879,6 +879,15 @@ config SPL_NAND_SUPPORT
+ 	  This enables the drivers in drivers/mtd/nand/raw as part of an SPL
+ 	  build.
+ 
++config SPL_NAND_LOAD_RETRY
++	bool "Reset the NAND and try every U-Boot copy once more"
++	depends on SPL_NAND_SUPPORT
++	help
++	  When no copy of U-Boot can be loaded from NAND, call nand_init()
++	  again, which resets the controller and the chip in the drivers
++	  that do so (sunxi), and try every copy a second time. Then the
++	  board's spl_nand_load_failed() runs before the SPL gives up.
++
+ config SPL_NAND_RAW_ONLY
+ 	bool "Support to boot only raw u-boot.bin images"
+ 	depends on SPL_NAND_SUPPORT
+diff --git a/common/spl/spl_nand.c b/common/spl/spl_nand.c
+index c670ae39ee46502dfab61b116640b412f4e395bc..921ac3d38c244699721ac51c7cd7997942ad9c36 100644
+--- a/common/spl/spl_nand.c
++++ b/common/spl/spl_nand.c
+@@ -163,10 +163,19 @@ static int spl_nand_load_copy(struct spl_image_info *spl_image,
+ 	return 0;
+ }
+ 
++/*
++ * Called when no copy of U-Boot could be loaded, also not after the NAND
++ * reset of SPL_NAND_LOAD_RETRY. A board can reset or enter a recovery mode
++ * here; if this returns, the SPL gives up as before.
++ */
++__weak void spl_nand_load_failed(void)
++{
++}
++
+ static int spl_nand_load_image(struct spl_image_info *spl_image,
+ 			       struct spl_boot_device *bootdev)
+ {
+-	int err;
++	int attempt, err;
+ 	struct legacy_img_hdr *header;
+ 	int *src __attribute__((unused));
+ 	int *dst __attribute__((unused));
+@@ -230,21 +239,31 @@ static int spl_nand_load_image(struct spl_image_info *spl_image,
+ #endif
+ #endif
+ 	/* Load u-boot */
+-	err = spl_nand_load_copy(spl_image, bootdev,
+-				 spl_nand_get_uboot_raw_page(), header);
++	for (attempt = 0; ; attempt++) {
++		err = spl_nand_load_copy(spl_image, bootdev,
++					 spl_nand_get_uboot_raw_page(), header);
+ #ifdef CONFIG_SYS_NAND_U_BOOT_OFFS_REDUND
+ #if CONFIG_SYS_NAND_U_BOOT_OFFS != CONFIG_SYS_NAND_U_BOOT_OFFS_REDUND
+-	if (err) {
+-		printf("SPL: U-Boot copy at 0x%x bad (%d), trying 0x%x\n",
+-		       spl_nand_get_uboot_raw_page(), err,
+-		       CONFIG_SYS_NAND_U_BOOT_OFFS_REDUND);
+-		err = spl_nand_load_copy(spl_image, bootdev,
+-					 CONFIG_SYS_NAND_U_BOOT_OFFS_REDUND,
+-					 header);
+-	}
++		if (err) {
++			printf("SPL: U-Boot copy at 0x%x bad (%d), trying 0x%x\n",
++			       spl_nand_get_uboot_raw_page(), err,
++			       CONFIG_SYS_NAND_U_BOOT_OFFS_REDUND);
++			err = spl_nand_load_copy(spl_image, bootdev,
++						 CONFIG_SYS_NAND_U_BOOT_OFFS_REDUND,
++						 header);
++		}
+ #endif
+ #endif
++		if (!err || attempt ||
++		    !IS_ENABLED(CONFIG_SPL_NAND_LOAD_RETRY))
++			break;
++		/* reset controller and chip, then every copy once more */
++		puts("SPL: NAND reset, trying again\n");
++		nand_init();
++	}
+ 	nand_deselect();
++	if (err)
++		spl_nand_load_failed();
+ 	return err;
+ }
+ #endif
+diff --git a/drivers/mtd/nand/raw/sunxi_nand_spl.c b/drivers/mtd/nand/raw/sunxi_nand_spl.c
+index 22d8fdec4f84e98410ab45ba654e81c839b598d8..b0ab55e3bd3b7807e171bd8e9dc476b244034a63 100644
+--- a/drivers/mtd/nand/raw/sunxi_nand_spl.c
++++ b/drivers/mtd/nand/raw/sunxi_nand_spl.c
+@@ -180,10 +180,15 @@ static int nand_exec_cmd(u32 cmd)
+ 	return nand_wait_int();
+ }
+ 
++/* detected by the first read after nand_init(), kept until the next one */
++static struct nfc_config nand_conf;
++
+ void nand_init(void)
+ {
+ 	uint32_t val;
+ 
++	/* after the reset below, detect and apply the configuration again */
++	nand_conf.valid = false;
+ 	board_nand_init();
+ 
+ 	val = readl(SUNXI_NFC_BASE + NFC_CTL);
+@@ -532,14 +537,13 @@ static int nand_read_buffer(struct nfc_config *conf, uint32_t offs,
+ 
+ int nand_spl_load_image(uint32_t offs, unsigned int size, void *dest)
+ {
+-	static struct nfc_config conf = { };
+ 	int ret;
+ 
+-	ret = nand_detect_config(&conf, offs, dest);
++	ret = nand_detect_config(&nand_conf, offs, dest);
+ 	if (ret)
+ 		return ret;
+ 
+-	return nand_read_buffer(&conf, offs, size, dest);
++	return nand_read_buffer(&nand_conf, offs, size, dest);
+ }
+ 
+ void nand_deselect(void)
+diff --git a/include/nand.h b/include/nand.h
+index 70c1286ccb406e3a801f882ef43b5ffe2afd956f..5477694c60c12098eb83dd508a9953f2087c48e7 100644
+--- a/include/nand.h
++++ b/include/nand.h
+@@ -108,6 +108,7 @@ u32 nand_spl_adjust_offset(u32 sector, u32 offs);
+ int nand_spl_load_image(uint32_t offs, unsigned int size, void *dst);
+ int nand_spl_read_block(int block, int offset, int len, void *dst);
+ void nand_deselect(void);
++void spl_nand_load_failed(void);
+ 
+ #ifdef CONFIG_SYS_NAND_SELECT_DEVICE
+ void board_nand_select_device(struct nand_chip *nand, int chip);
