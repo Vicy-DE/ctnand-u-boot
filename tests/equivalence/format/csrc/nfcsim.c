@@ -166,7 +166,76 @@ static struct {
 	int nid;
 } chip;
 
-static const uint8_t chip_id[8] = { 0xad, 0xde, 0x94, 0xda, 0x74, 0xc4, 0, 0 };
+static uint8_t chip_id[8] = { 0xad, 0xde, 0x94, 0xda, 0x74, 0xc4, 0, 0 };
+
+void emu_set_id(const uint8_t *id)
+{
+	memcpy(chip_id, id, sizeof(chip_id));
+}
+
+/* ------------------------------------------- read-retry model (spl-rr) */
+
+struct emu_rr *emu_rr;
+static const uint8_t rr_regs[8] = { 0xcc, 0xbf, 0xaa, 0xab, 0xcd, 0xad, 0xae, 0xaf };
+
+void emu_rr_enable(const uint8_t table[8][8], int level)
+{
+	struct emu_rr *r = emu_rr;
+	int l, i;
+
+	memset(r, 0, sizeof(*r));
+	r->enabled = 1;
+	memcpy(r->table, table, sizeof(r->table));
+	/* OTP: header 08 08, eight copies of values and inverses */
+	r->otp[0] = 8;
+	r->otp[1] = 8;
+	for (int c = 0; c < 8; c++)
+		for (l = 0; l < 8; l++)
+			for (i = 0; i < 8; i++) {
+				r->otp[2 + 128 * c + 8 * l + i] = table[l][i];
+				r->otp[2 + 128 * c + 64 + 8 * l + i] = ~table[l][i];
+			}
+	for (i = 0; i < 8; i++)
+		r->reg[rr_regs[i]] = table[level][i];
+	memcpy(r->applied, r->reg, sizeof(r->applied));
+	r->default_mask = 0x01;
+}
+
+int emu_rr_level(const uint8_t *regs)
+{
+	for (int l = 0; l < 8; l++) {
+		int i;
+
+		for (i = 0; i < 8 && regs[rr_regs[i]] == emu_rr->table[l][i]; i++)
+			;
+		if (i == 8)
+			return l;
+	}
+	return -1;
+}
+
+void emu_rr_page_mask(uint32_t page, uint8_t mask)
+{
+	struct emu_rr *r = emu_rr;
+
+	if (r->nmask < 64) {
+		r->mask_page[r->nmask] = page;
+		r->mask_val[r->nmask++] = mask;
+	}
+}
+
+static uint8_t rr_mask(uint32_t page)
+{
+	for (int i = 0; i < emu_rr->nmask; i++)
+		if (emu_rr->mask_page[i] == page)
+			return emu_rr->mask_val[i];
+	return emu_rr->default_mask;
+}
+
+static int rr_on(void)
+{
+	return emu_rr && emu_rr->enabled;
+}
 
 static void chip_latch_addr(void)
 {
@@ -194,15 +263,124 @@ static void chip_latch_addr(void)
 
 static void chip_addr(const uint8_t *a, int n)
 {
+	if (rr_on()) {
+		struct emu_rr *r = emu_rr;
+
+		r->after_ff = 0;
+		if (r->stuck) {
+			r->ignored++;
+			return;
+		}
+		if (r->setp == 1 || r->setp == 3) {
+			r->cur_addr = a[n - 1];
+			r->setp = 2;
+			return;
+		}
+		if (r->setp == 2) {
+			r->violations++;
+			r->setp = 0;
+		}
+	}
 	memcpy(chip.addr, a, n);
 	chip.naddr = n;
 	chip_latch_addr();
+}
+
+/* corrupt the page register beyond any ECC: a bit in every 8th byte */
+static void rr_corrupt(void)
+{
+	for (int i = 0; i < EMU_RAW; i += 8)
+		chip.reg[i] ^= 0x10;
+	emu_rr->corrupted++;
+}
+
+/* 1: the read-retry model took the command */
+static int rr_cmd(int c)
+{
+	struct emu_rr *r = emu_rr;
+	int was_ff = r->after_ff;
+
+	r->after_ff = 0;
+	switch (c) {
+	case 0x80: case 0x81: case 0x85: case 0x10: case 0x11: case 0x15:
+	case 0x1a: case 0x60: case 0xd0: case 0xd1:
+		r->program_erase++;
+		break;
+	}
+	if (c == 0xff) {
+		r->stuck = 0;
+		r->setp = 0;
+		r->nstaged = 0;
+		r->otp_stage = 0;
+		r->otp_mode = 0;
+		r->after_ff = 1;
+		r->resets++;
+		return 0;		/* and the chip's own reset */
+	}
+	if (r->stuck) {
+		r->ignored++;
+		return 1;
+	}
+	if (r->setp) {
+		if (c == 0x16 && r->setp == 3) {
+			for (int i = 0; i < r->nstaged; i++)
+				r->reg[r->staged_addr[i]] = r->staged_val[i];
+			r->otp_stage = r->nstaged == 2 && r->staged_addr[0] == 0xff &&
+				       r->staged_val[0] == 0x40 && r->staged_addr[1] == 0xcc &&
+				       r->staged_val[1] == 0x4d;
+			r->frames++;
+		} else {
+			r->violations++;
+		}
+		r->setp = 0;
+		r->nstaged = 0;
+		return 1;
+	}
+	switch (c) {
+	case 0x36:
+		r->setp = 1;
+		r->nstaged = 0;
+		r->otp_stage = 0;
+		return 1;
+	case 0x17: case 0x04: case 0x19:
+		if (r->otp_stage == (c == 0x17 ? 1 : c == 0x04 ? 2 : 3))
+			r->otp_mode = ++r->otp_stage == 4;
+		else
+			r->violations++, r->otp_stage = 0;
+		return 1;
+	case 0x38:
+		if (was_ff)
+			r->otp_exits++;
+		else
+			r->violations++;
+		return 1;
+	case 0x16:
+		r->violations++;
+		return 1;
+	case 0x30:
+		if (r->otp_mode) {
+			memset(chip.reg, 0xff, EMU_RAW);
+			if (chip.row == 0x200)
+				memcpy(chip.reg, r->otp, sizeof(r->otp));
+			else
+				r->violations++;
+			chip.state = CH_READ;
+			chip.last_cmd = c;
+			r->otp_reads++;
+			return 1;
+		}
+		return 0;		/* array read: see chip_cmd() */
+	default:
+		return 0;
+	}
 }
 
 static void chip_cmd(int c)
 {
 	uint8_t *p;
 
+	if (rr_on() && rr_cmd(c))
+		return;
 	switch (c) {
 	case 0x00: case 0x05: case 0x60:
 		chip.naddr = 0;
@@ -217,6 +395,18 @@ static void chip_cmd(int c)
 			memset(chip.reg, 0xff, EMU_RAW);
 		chip.state = CH_READ;
 		emu_stats.reads++;
+		if (rr_on()) {
+			struct emu_rr *r = emu_rr;
+			int l;
+
+			memcpy(r->applied, r->reg, sizeof(r->applied));
+			l = emu_rr_level(r->applied);
+			r->array_reads++;
+			if (r->inits < r->glitch_until_init ||
+			    l < 0 || !(rr_mask(chip.row) & (1u << l))) {
+				rr_corrupt();
+			}
+		}
 		break;
 	case 0xe0:			/* RNDOUTSTART: column already latched */
 		chip.state = CH_READ;
@@ -264,6 +454,10 @@ static void chip_cmd(int c)
 
 static void chip_out(uint8_t *buf, int n)
 {
+	if (rr_on() && emu_rr->stuck) {
+		memset(buf, chip_id[0], n);
+		return;
+	}
 	for (int i = 0; i < n; i++) {
 		switch (chip.state) {
 		case CH_READ:
@@ -284,6 +478,25 @@ static void chip_out(uint8_t *buf, int n)
 
 static void chip_in(const uint8_t *buf, int n)
 {
+	if (rr_on()) {
+		struct emu_rr *r = emu_rr;
+
+		r->after_ff = 0;
+		if (r->stuck) {
+			r->ignored++;
+			return;
+		}
+		if (r->setp == 2 && n == 1 && r->nstaged < 16) {
+			r->staged_addr[r->nstaged] = r->cur_addr;
+			r->staged_val[r->nstaged++] = buf[0];
+			r->setp = 3;
+			return;
+		}
+		if (r->setp) {
+			r->violations++;
+			r->setp = 0;
+		}
+	}
 	for (int i = 0; i < n; i++) {
 		if (chip.state == CH_PROG && chip.col < EMU_RAW)
 			chip.reg[chip.col] = buf[i];
@@ -726,6 +939,20 @@ int emu_init(void)
 			return -1;
 		}
 		mmio = p;
+	}
+	if (!emu_rr) {
+		void *p = mmap(NULL, sizeof(*emu_rr), PROT_READ | PROT_WRITE,
+			       MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+
+		if (p == MAP_FAILED)
+			return -1;
+		emu_rr = p;
+	}
+	memset(emu_rr, 0, sizeof(*emu_rr));	/* model off */
+	{
+		static const uint8_t id[8] = { 0xad, 0xde, 0x94, 0xda, 0x74, 0xc4, 0, 0 };
+
+		memcpy(chip_id, id, sizeof(chip_id));
 	}
 	memset((void *)mmio, 0, 0x1000);
 	reg_set(R_ST, 0x100);		/* RB0 ready, FIFO empty */

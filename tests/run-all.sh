@@ -29,6 +29,9 @@ Builds every variant, then runs every off-hardware test:
                 2-page and with 1-page write units, read by U-Boot; needs
                 qemu-system-arm and the ctnand QEMU rig ("make rig", or
                 $QEMU_RIG), skipped without them
+  spl-rr        the SPL's NAND boot with the chip left at read-retry levels
+                0-7 (P17), and its way out when no U-Boot copy loads (P18),
+                on the controller model of equiv-format (tests/spl-rr)
   equiv-format  on-flash page format: the drivers' own code on a model of
                 the NAND controller (tests/equivalence/format)
   equiv-hwinit  hardware init of the SPL and U-Boot against the proven
@@ -107,6 +110,7 @@ step sandbox-rr-bc python3 tests/sandbox/run.py --variant rr-bc
 step sandbox-io1 sh -c 'python3 tests/sandbox/mkimages.py --min-io-pages 1 "$1" &&
 	python3 tests/sandbox/run.py --variant io1' sh "${TEST_WORK:-tests/work}/io1"
 step bootcount python3 tests/sandbox/bootcount.py
+step spl-rr tests/spl-rr/run.sh
 if [ "$QEMU" = 1 ]; then
 	step linux-ubifs python3 tests/linux-ubifs/linux_ubifs.py
 else
